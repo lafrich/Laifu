@@ -54,12 +54,12 @@ public final class MainActivity extends Activity {
     private static final int MUSIC = 1;
     private static final int PLAYER_TAB = 2;
     private static final int HISTORY_TAB = 3;
-    // Warm sketchbook palette, inspired by the user's hand-drawn red play logo.
-    private static final int INK = 0xff24201e;
-    private static final int PAPER = 0xfffffaf1;
-    private static final int BG = 0xfffaf0e3;
-    private static final int RED = 0xffe33432;
-    private static final int MUTED = 0xff85766d;
+    // Windows XP-inspired classic palette.
+    private static final int INK = 0xff202020;
+    private static final int PAPER = 0xfff5f4ef;
+    private static final int BG = 0xffece9d8;
+    private static final int RED = 0xff245edb;
+    private static final int MUTED = 0xff555555;
     private static final int LCD = INK;
     private static final int PANEL = PAPER;
 
@@ -123,45 +123,24 @@ public final class MainActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BG);
-        root.setPadding(dp(12), dp(7), dp(12), dp(7));
+        root.setPadding(dp(7), dp(7), dp(7), dp(5));
 
-        // Hand-drawn brand. Only the play-logo illustration is the app icon.
-        // The "by Lafrich" credit is shown here but not in Android's app label.
         LinearLayout brandRow = new LinearLayout(this);
         brandRow.setGravity(Gravity.CENTER_VERTICAL);
-        brandRow.setPadding(dp(2), dp(1), dp(2), dp(7));
-
-        ImageView logo = new ImageView(this);
-        logo.setImageResource(R.drawable.doodle_logo);
-        logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        logo.setContentDescription("Logo Free Youtube bergaya doodle");
-        brandRow.addView(logo, new LinearLayout.LayoutParams(dp(66), dp(65)));
-
-        LinearLayout brandText = new LinearLayout(this);
-        brandText.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(0, -2, 1);
-        textParams.leftMargin = dp(8);
-
-        TextView heading = label("Free Youtube", 25, INK, true);
-        heading.setTypeface(Typeface.create("casual", Typeface.BOLD));
+        brandRow.setPadding(dp(9), dp(5), dp(9), dp(5));
+        brandRow.setBackground(classicSurface(0xff4286ed, 0xff1645a0, 0xff17438d));
+        TextView heading = label("Free Youtube", 16, Color.WHITE, true);
         heading.setSingleLine(true);
-        heading.setTextScaleX(.96f);
-        brandText.addView(heading);
-
-        TextView credit = label("by Lafrich  ✎", 12, RED, false);
-        credit.setTypeface(Typeface.create("casual", Typeface.NORMAL));
-        brandText.addView(credit);
-        brandRow.addView(brandText, textParams);
-
-        TextView sketch = label("✧", 23, RED, true);
-        brandRow.addView(sketch);
-        root.addView(brandRow);
+        brandRow.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
+        brandRow.addView(label("by Lafrich", 10, 0xffe7efff, false));
+        root.addView(brandRow, new LinearLayout.LayoutParams(-1, dp(35)));
 
         LinearLayout tabRow = new LinearLayout(this);
-        youtubeTab = button("▶ VIDEO", PAPER);
-        musicTab = button("♫ MUSIC", PAPER);
-        playerTab = button("PLAYER", PAPER);
-        historyTab = button("HISTORY", PAPER);
+        tabRow.setPadding(0, dp(5), 0, 0);
+        youtubeTab = button("Video", PAPER);
+        musicTab = button("Music", PAPER);
+        playerTab = button("Player", PAPER);
+        historyTab = button("History", PAPER);
         tabRow.addView(youtubeTab, tabParams(0));
         tabRow.addView(musicTab, tabParams(5));
         tabRow.addView(playerTab, tabParams(5));
@@ -179,13 +158,13 @@ public final class MainActivity extends Activity {
         address.setTextColor(INK);
         address.setHintTextColor(MUTED);
         address.setTextSize(13);
-        address.setTypeface(Typeface.create("casual", Typeface.NORMAL));
+        address.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
         address.setHint("Search video, music, or paste link");
         address.setPadding(dp(12), 0, dp(8), 0);
         address.setBackground(lcd());
         linkRow.addView(address, new LinearLayout.LayoutParams(0, dp(48), 1));
 
-        Button go = button("⌕ GO", RED);
+        Button go = button("Go", RED);
         LinearLayout.LayoutParams goParams = new LinearLayout.LayoutParams(dp(72), dp(48));
         goParams.leftMargin = dp(8);
         linkRow.addView(go, goParams);
@@ -219,11 +198,11 @@ public final class MainActivity extends Activity {
 
         playRow = new LinearLayout(this);
         playRow.setOrientation(LinearLayout.HORIZONTAL);
-        playButton = button("▶ PLAY NOW", RED);
+        playButton = button("Play now", RED);
         playRow.addView(playButton, new LinearLayout.LayoutParams(0, dp(50), 1));
         playButton.setOnClickListener(v -> playSelected(false));
 
-        Button enqueueButton = button("+ QUEUE", 0xff303b50);
+        Button enqueueButton = button("+ Queue", 0xff303b50);
         LinearLayout.LayoutParams queueParams = new LinearLayout.LayoutParams(0, dp(50), 0.65f);
         queueParams.leftMargin = dp(8);
         playRow.addView(enqueueButton, queueParams);
@@ -236,7 +215,7 @@ public final class MainActivity extends Activity {
 
         hint = new TextView(this);
         hint.setTextColor(MUTED);
-        hint.setTypeface(Typeface.create("casual", Typeface.NORMAL));
+        hint.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
         hint.setTextSize(11);
         hint.setPadding(dp(3), dp(7), dp(3), dp(2));
         root.addView(hint);
@@ -262,33 +241,46 @@ public final class MainActivity extends Activity {
         detail.setOrientation(LinearLayout.VERTICAL);
         detail.setPadding(dp(16), dp(18), dp(16), dp(18));
 
-        TextView eyebrow = label("♪  NOW PLAYING", 17, RED, true);
-        eyebrow.setTypeface(Typeface.create("casual", Typeface.BOLD));
+        TextView eyebrow = label("Now playing", 17, RED, true);
+        eyebrow.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         detail.addView(eyebrow);
 
         detailTitle = label("Nothing playing yet", 23, INK, true);
-        detailTitle.setTypeface(Typeface.create("casual", Typeface.BOLD));
+        detailTitle.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         detailTitle.setBackground(lcd());
         detailTitle.setPadding(dp(12), dp(12), dp(12), dp(12));
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(-1, -2);
-        titleParams.topMargin = dp(18);
+        titleParams.topMargin = dp(8);
         detail.addView(detailTitle, titleParams);
 
         TextView desc = label(
                 "Kontrol player selalu tersedia di bagian bawah, termasuk saat kamu berpindah tab.",
                 13, MUTED, false);
         LinearLayout.LayoutParams descParams = new LinearLayout.LayoutParams(-1, -2);
-        descParams.topMargin = dp(18);
+        descParams.topMargin = dp(8);
         detail.addView(desc, descParams);
 
-        TextView upnext = label("✎  Up next / Queue", 18, RED, true);
-        upnext.setTypeface(Typeface.create("casual", Typeface.BOLD));
+        LinearLayout queueHeader = new LinearLayout(this);
+        queueHeader.setGravity(Gravity.CENTER_VERTICAL);
+        TextView upnext = label("Playlist", 15, INK, true);
+        queueHeader.addView(upnext, new LinearLayout.LayoutParams(0, -2, 1));
+        Button clearPlaylist = button("Clear playlist", PAPER);
+        queueHeader.addView(clearPlaylist, new LinearLayout.LayoutParams(dp(112), dp(40)));
+        clearPlaylist.setOnClickListener(v -> new android.app.AlertDialog.Builder(this)
+                .setTitle("Clear playlist?")
+                .setMessage("Stop playback and remove all queued tracks? History will be kept.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Clear", (dialog, which) -> {
+                    Intent intent = new Intent(this, PlaybackService.class);
+                    intent.setAction(PlaybackService.ACTION_CLEAR_QUEUE);
+                    startService(intent);
+                }).show());
         LinearLayout.LayoutParams queueHeadingParams = new LinearLayout.LayoutParams(-1, -2);
-        queueHeadingParams.topMargin = dp(34);
-        detail.addView(upnext, queueHeadingParams);
+        queueHeadingParams.topMargin = dp(16);
+        detail.addView(queueHeader, queueHeadingParams);
 
         queueDetails = label("No tracks in queue", 14, INK, false);
-        queueDetails.setTypeface(Typeface.create("casual", Typeface.NORMAL));
+        queueDetails.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
         queueDetails.setBackground(lcd());
         queueDetails.setPadding(dp(12), dp(12), dp(12), dp(12));
         queueDetails.setLineSpacing(dp(6), 1);
@@ -300,7 +292,7 @@ public final class MainActivity extends Activity {
                 "ADD TO PLAYLIST: pilih lagu di VIDEO atau MUSIC lalu tekan + QUEUE. NEXT hanya tersedia jika ada lebih dari satu track.",
                 12, MUTED, false);
         LinearLayout.LayoutParams noteParams = new LinearLayout.LayoutParams(-1, -2);
-        noteParams.topMargin = dp(28);
+        noteParams.topMargin = dp(12);
         detail.addView(note, noteParams);
         scroll.addView(detail);
         return scroll;
@@ -314,8 +306,8 @@ public final class MainActivity extends Activity {
 
         LinearLayout headingRow = new LinearLayout(this);
         headingRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = label("▷  Recently Played", 20, INK, true);
-        title.setTypeface(Typeface.create("casual", Typeface.BOLD));
+        TextView title = label("Recently played", 20, INK, true);
+        title.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         headingRow.addView(title, new LinearLayout.LayoutParams(0, dp(44), 1));
         Button erase = button("CLEAR", 0xff3c4457);
         headingRow.addView(erase, new LinearLayout.LayoutParams(dp(76), dp(38)));
@@ -332,7 +324,7 @@ public final class MainActivity extends Activity {
         TextView explanation = label(
                 "50 LAST TRACKS   /   SAVED ON THIS DEVICE\nRESUME: LANJUT  •  RESTART: AWAL",
                 11, MUTED, false);
-        explanation.setTypeface(Typeface.create("casual", Typeface.NORMAL));
+        explanation.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
         explanation.setPadding(dp(3), dp(7), dp(3), dp(12));
         outer.addView(explanation);
 
@@ -351,7 +343,7 @@ public final class MainActivity extends Activity {
             TextView empty = label(
                     "NO HISTORY\n\nPutar video atau musik. Riwayat akan tercatat saat audio mulai diputar.",
                     13, LCD, false);
-            empty.setTypeface(Typeface.create("casual", Typeface.NORMAL));
+            empty.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
             empty.setBackground(lcd());
             empty.setPadding(dp(16), dp(22), dp(16), dp(22));
             historyList.addView(empty);
@@ -369,7 +361,7 @@ public final class MainActivity extends Activity {
             TextView title = label(
                     String.format(Locale.US, "%02d  %s", number++, entry.title),
                     13, LCD, true);
-            title.setTypeface(Typeface.create("casual", Typeface.BOLD));
+            title.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
             title.setMaxLines(2);
             title.setEllipsize(android.text.TextUtils.TruncateAt.END);
             card.addView(title);
@@ -377,7 +369,7 @@ public final class MainActivity extends Activity {
             String details = date.format(new java.util.Date(entry.playedAt))
                     + "   /   LAST POS " + formatTime(entry.positionMs);
             TextView info = label(details, 11, MUTED, false);
-            info.setTypeface(Typeface.create("casual", Typeface.NORMAL));
+            info.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
             LinearLayout.LayoutParams infoParams = new LinearLayout.LayoutParams(-1, -2);
             infoParams.topMargin = dp(5);
             card.addView(info, infoParams);
@@ -387,7 +379,7 @@ public final class MainActivity extends Activity {
             actionsParams.topMargin = dp(9);
             Button resume = button("▶ LANJUT", 0xff416047);
             Button restart = button("↻ AWAL", 0xff39435a);
-            Button queue = button("+ QUEUE", 0xff39435a);
+            Button queue = button("+ Queue", 0xff39435a);
             actions.addView(resume, new LinearLayout.LayoutParams(0, dp(40), 1));
             LinearLayout.LayoutParams restartParams = new LinearLayout.LayoutParams(0, dp(40), .8f);
             restartParams.leftMargin = dp(5);
@@ -421,20 +413,20 @@ public final class MainActivity extends Activity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(10), dp(9), dp(10), dp(10));
-        card.setBackground(new DoodleDrawable(PAPER, INK, true));
+        card.setBackground(classicSurface(0xfff5f4ef, 0xffece9d8, 0xffaca899));
         LinearLayout.LayoutParams outerParams = new LinearLayout.LayoutParams(-1, -2);
         outerParams.topMargin = dp(8);
 
         LinearLayout head = new LinearLayout(this);
         head.setOrientation(LinearLayout.HORIZONTAL);
-        miniTitle = label("Nothing playing ♪", 15, INK, true);
-        miniTitle.setTypeface(Typeface.create("casual", Typeface.BOLD));
+        miniTitle = label("Nothing playing", 15, INK, true);
+        miniTitle.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         miniTitle.setPadding(dp(8), dp(6), dp(8), dp(6));
         miniTitle.setSingleLine(true);
         miniTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
         head.addView(miniTitle, new LinearLayout.LayoutParams(0, -2, 1));
         miniQueue = label("0/0", 11, RED, false);
-        miniQueue.setTypeface(Typeface.create("casual", Typeface.NORMAL));
+        miniQueue.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
         miniQueue.setPadding(dp(4), dp(6), dp(8), dp(6));
         LinearLayout.LayoutParams queuePosition = new LinearLayout.LayoutParams(-2, -2);
         queuePosition.leftMargin = dp(8);
@@ -442,21 +434,16 @@ public final class MainActivity extends Activity {
         head.setBackground(lcd());
         card.addView(head);
 
-        TextView eq = label("♪   ~~~~   ♫     AUDIO PLAYER     ♫   ~~~~   ♪", 11, RED, false);
-        eq.setTypeface(Typeface.create("casual", Typeface.NORMAL));
-        eq.setPadding(dp(8), dp(3), dp(8), 0);
-        card.addView(eq);
-
         LinearLayout timeline = new LinearLayout(this);
         timeline.setOrientation(LinearLayout.HORIZONTAL);
         progress = new SeekBar(this);
         progress.setMax(1000);
         progress.setProgressTintList(ColorStateList.valueOf(RED));
         progress.setThumbTintList(ColorStateList.valueOf(RED));
-        progress.setProgressBackgroundTintList(ColorStateList.valueOf(0xffcdbdb0));
+        progress.setProgressBackgroundTintList(ColorStateList.valueOf(0xffb7b4a5));
         timeline.addView(progress, new LinearLayout.LayoutParams(0, dp(32), 1));
         timeInfo = label("00:00 / --:--", 11, INK, false);
-        timeInfo.setTypeface(Typeface.create("casual", Typeface.NORMAL));
+        timeInfo.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
         timeInfo.setGravity(Gravity.CENTER_VERTICAL);
         timeline.addView(timeInfo, new LinearLayout.LayoutParams(-2, dp(32)));
         card.addView(timeline);
@@ -563,7 +550,7 @@ public final class MainActivity extends Activity {
                     s.append(i == index ? "▶ " : "    ");
                     s.append(i + 1).append(". ");
                     s.append(label == null ? "Lagu " + (i + 1) : label);
-                    if (i + 1 < count) s.append("\n\n");
+                    if (i + 1 < count) s.append("\n");
                 }
                 queueDetails.setText(s.toString());
             }
@@ -692,7 +679,7 @@ public final class MainActivity extends Activity {
         for (int i = 0; i < tabs.length; i++) {
             boolean active = currentTab == i;
             tabs[i].setTextColor(active ? Color.WHITE : INK);
-            tabs[i].setBackground(new DoodleDrawable(active ? RED : PAPER, INK, active));
+            tabs[i].setBackground(classicButton(active));
         }
 
         boolean browser = currentTab == YOUTUBE || currentTab == MUSIC;
@@ -711,8 +698,8 @@ public final class MainActivity extends Activity {
         hint.setText(currentTab == HISTORY_TAB
                 ? "✎  Recent tracks saved on your phone • Resume anytime"
                 : currentTab == PLAYER_TAB
-                ? "♪  Background audio stays playing when the screen is off"
-                : "▷ Play now  ·  + Queue to line up another song");
+                ? "Background audio • Screen off"
+                : "Play now or add to playlist");
     }
 
     private WebView activeBrowser() {
@@ -893,21 +880,46 @@ public final class MainActivity extends Activity {
         b.setText(label);
         boolean accented = color == RED || color == 0xff416047;
         b.setTextColor(accented ? Color.WHITE : INK);
-        b.setTextSize(11);
+        b.setTextSize(12);
         b.setAllCaps(false);
-        b.setTypeface(Typeface.create("casual", Typeface.BOLD));
+        b.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         b.setMinWidth(0);
         b.setMinimumWidth(0);
         b.setStateListAnimator(null);
         b.setElevation(0f);
         b.setPadding(dp(3), 0, dp(3), 0);
-        b.setBackground(new DoodleDrawable(accented ? RED : PAPER, INK, accented));
+        b.setBackground(classicButton(accented));
+        b.setTextColor(new ColorStateList(
+                new int[][]{new int[]{-android.R.attr.state_enabled}, new int[]{}},
+                new int[]{0xff888888, accented ? Color.WHITE : INK}));
         b.setGravity(Gravity.CENTER);
         return b;
     }
 
     private android.graphics.drawable.Drawable lcd() {
-        return new DoodleDrawable(PAPER, INK, false);
+        return classicSurface(Color.WHITE, Color.WHITE, 0xff7f9db9);
+    }
+
+    private GradientDrawable classicSurface(int top, int bottom, int border) {
+        GradientDrawable d = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{top, bottom});
+        d.setCornerRadius(dp(2));
+        d.setStroke(dp(1), border);
+        return d;
+    }
+
+    private android.graphics.drawable.Drawable classicButton(boolean accent) {
+        android.graphics.drawable.StateListDrawable states =
+                new android.graphics.drawable.StateListDrawable();
+        states.addState(new int[]{-android.R.attr.state_enabled},
+                classicSurface(0xffefede5, 0xffe2dfd4, 0xffb9b5a7));
+        states.addState(new int[]{android.R.attr.state_pressed},
+                accent ? classicSurface(0xff1746a1, 0xff3477de, 0xff16438c)
+                       : classicSurface(0xffd6d9dc, 0xfff4f5f6, 0xff516e96));
+        states.addState(new int[]{},
+                accent ? classicSurface(0xff4689f0, 0xff245edb, 0xff17458b)
+                       : classicSurface(0xffffffff, 0xffe7e6df, 0xff7f9db9));
+        return states;
     }
 
     private GradientDrawable round(int color, int r) {
