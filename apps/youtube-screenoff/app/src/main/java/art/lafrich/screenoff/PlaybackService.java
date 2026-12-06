@@ -28,6 +28,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 public final class PlaybackService extends MediaSessionService {
     public static final String ACTION_PLAY_URL = "art.lafrich.screenoff.PLAY_URL";
     public static final String ACTION_QUEUE_URL = "art.lafrich.screenoff.QUEUE_URL";
+    public static final String ACTION_CLEAR_QUEUE = "art.lafrich.screenoff.CLEAR_QUEUE";
     public static final String EXTRA_URL = "url";
     public static final String EXTRA_POSITION_MS = "position_ms";
 
@@ -98,7 +99,12 @@ public final class PlaybackService extends MediaSessionService {
         if (intent != null) {
             boolean playNow = ACTION_PLAY_URL.equals(intent.getAction());
             boolean queueNext = ACTION_QUEUE_URL.equals(intent.getAction());
-            if (playNow || queueNext) {
+            if (ACTION_CLEAR_QUEUE.equals(intent.getAction())) {
+                generation.incrementAndGet();
+                persistCurrentPosition();
+                player.stop();
+                player.clearMediaItems();
+            } else if (playNow || queueNext) {
                 String link = intent.getStringExtra(EXTRA_URL);
                 if (link != null && !link.trim().isEmpty()) {
                     int requestId = playNow ? generation.incrementAndGet() : generation.get();
@@ -114,6 +120,7 @@ public final class PlaybackService extends MediaSessionService {
     }
 
     private void resolveAndApply(String link, int requestId, boolean playNow, long resumeMs) {
+        if (generation.get() != requestId) return;
         try {
             YouTubeResolver.Result stream = YouTubeResolver.resolve(link);
             main.post(() -> {

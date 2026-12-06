@@ -6,6 +6,7 @@ import org.schabi.newpipe.extractor.downloader.Downloader;
 import org.schabi.newpipe.extractor.downloader.Request;
 import org.schabi.newpipe.extractor.downloader.Response;
 import org.schabi.newpipe.extractor.stream.AudioStream;
+import org.schabi.newpipe.extractor.stream.AudioTrackType;
 import org.schabi.newpipe.extractor.stream.StreamExtractor;
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException;
 
@@ -53,6 +54,12 @@ public final class YouTubeResolver {
                 continue;
             }
 
+            int currentRank = trackRank(stream);
+            int bestRank = trackRank(best);
+            if (currentRank != bestRank) {
+                if (currentRank > bestRank) best = stream;
+                continue;
+            }
             int currentBitrate = stream.getAverageBitrate();
             int bestBitrate = best.getAverageBitrate();
             // Prefer a moderate-quality audio-only stream rather than very high bitrate;
@@ -69,6 +76,14 @@ public final class YouTubeResolver {
             throw new IOException("Tidak ada stream audio publik yang dapat diputar.");
         }
         return new Result(extractor.getName(), best.getContent());
+    }
+
+    private static int trackRank(AudioStream stream) {
+        AudioTrackType type = stream.getAudioTrackType();
+        if (type == AudioTrackType.ORIGINAL) return 3;
+        if (type == null) return 2;
+        if (type == AudioTrackType.DUBBED) return 1;
+        return 0;
     }
 
     /**
