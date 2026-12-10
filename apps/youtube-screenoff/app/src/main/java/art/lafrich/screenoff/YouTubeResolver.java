@@ -78,6 +78,31 @@ public final class YouTubeResolver {
         return new Result(extractor.getName(), best.getContent());
     }
 
+    public static synchronized java.util.ArrayList<String> playlistUrls(String url) throws Exception {
+        if (!initialized) {
+            NewPipe.init(new HttpDownloader());
+            initialized = true;
+        }
+        org.schabi.newpipe.extractor.playlist.PlaylistExtractor extractor =
+                ServiceList.YouTube.getPlaylistExtractor(url);
+        extractor.fetchPage();
+        java.util.ArrayList<String> urls = new java.util.ArrayList<>();
+        org.schabi.newpipe.extractor.ListExtractor.InfoItemsPage<org.schabi.newpipe.extractor.stream.StreamInfoItem> page =
+                extractor.getInitialPage();
+        int pages = 0;
+        while (page != null) {
+            for (org.schabi.newpipe.extractor.stream.StreamInfoItem item : page.getItems()) {
+                String link = item.getUrl();
+                if (link != null && !link.isEmpty()) urls.add(link);
+            }
+            if (!page.hasNextPage()) break;
+            if (++pages >= 100) throw new IOException("Playlist terlalu panjang");
+            page = extractor.getPage(page.getNextPage());
+        }
+        if (urls.isEmpty()) throw new IOException("Album/playlist tidak berisi track publik");
+        return urls;
+    }
+
     private static int trackRank(AudioStream stream) {
         AudioTrackType type = stream.getAudioTrackType();
         if (type == AudioTrackType.ORIGINAL) return 3;
