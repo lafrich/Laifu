@@ -129,6 +129,11 @@ public final class MainActivity extends Activity {
         brandRow.setGravity(Gravity.CENTER_VERTICAL);
         brandRow.setPadding(dp(9), dp(5), dp(9), dp(5));
         brandRow.setBackground(classicSurface(0xff4286ed, 0xff1645a0, 0xff17438d));
+        android.widget.ImageView brandIcon = new android.widget.ImageView(this);
+        brandIcon.setImageResource(R.drawable.classic_player_icon);
+        LinearLayout.LayoutParams brandIconParams = new LinearLayout.LayoutParams(dp(26), dp(26));
+        brandIconParams.rightMargin = dp(6);
+        brandRow.addView(brandIcon, brandIconParams);
         TextView heading = label("Free Youtube", 16, Color.WHITE, true);
         heading.setSingleLine(true);
         brandRow.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
@@ -207,6 +212,11 @@ public final class MainActivity extends Activity {
         queueParams.leftMargin = dp(8);
         playRow.addView(enqueueButton, queueParams);
         enqueueButton.setOnClickListener(v -> playSelected(true));
+        Button albumButton = button("Album / list", PAPER);
+        LinearLayout.LayoutParams albumParams = new LinearLayout.LayoutParams(0, dp(50), 0.85f);
+        albumParams.leftMargin = dp(5);
+        playRow.addView(albumButton, albumParams);
+        albumButton.setOnClickListener(v -> chooseAlbumAction());
         LinearLayout.LayoutParams controlsParams = new LinearLayout.LayoutParams(-1, dp(50));
         controlsParams.topMargin = dp(8);
         root.addView(playRow, controlsParams);
@@ -288,8 +298,21 @@ public final class MainActivity extends Activity {
         queueListParams.topMargin = dp(12);
         detail.addView(queueDetails, queueListParams);
 
+        LinearLayout savedRow = new LinearLayout(this);
+        Button savePlaylist = button("Save playlist", PAPER);
+        Button savedPlaylists = button("Saved playlists", PAPER);
+        savedRow.addView(savePlaylist, new LinearLayout.LayoutParams(0, dp(44), 1));
+        LinearLayout.LayoutParams savedParams = new LinearLayout.LayoutParams(0, dp(44), 1);
+        savedParams.leftMargin = dp(6);
+        savedRow.addView(savedPlaylists, savedParams);
+        LinearLayout.LayoutParams savedRowParams = new LinearLayout.LayoutParams(-1, -2);
+        savedRowParams.topMargin = dp(10);
+        detail.addView(savedRow, savedRowParams);
+        savePlaylist.setOnClickListener(v -> saveCurrentPlaylist());
+        savedPlaylists.setOnClickListener(v -> showSavedPlaylists());
+
         TextView note = label(
-                "ADD TO PLAYLIST: pilih lagu di VIDEO atau MUSIC lalu tekan + QUEUE. NEXT hanya tersedia jika ada lebih dari satu track.",
+                "Add songs with + Queue, or import an entire album with Album / list. Save after all tracks finish loading.",
                 12, MUTED, false);
         LinearLayout.LayoutParams noteParams = new LinearLayout.LayoutParams(-1, -2);
         noteParams.topMargin = dp(12);
@@ -692,14 +715,14 @@ public final class MainActivity extends Activity {
         pages[MUSIC].setVisibility(currentTab == MUSIC ? View.VISIBLE : View.GONE);
         if (browser) {
             address.setHint(currentTab == MUSIC
-                    ? "Search songs or paste a Music link"
-                    : "Search videos or paste a YouTube link");
+                    ? "Search songs, albums or paste link"
+                    : "Search videos, playlists or paste link");
         }
         hint.setText(currentTab == HISTORY_TAB
                 ? "✎  Recent tracks saved on your phone • Resume anytime"
                 : currentTab == PLAYER_TAB
                 ? "Background audio • Screen off"
-                : "Play now or add to playlist");
+                : "Play a track or import an album / playlist");
     }
 
     private WebView activeBrowser() {
@@ -741,6 +764,10 @@ public final class MainActivity extends Activity {
         }
         String typedLink = address.getText().toString().trim();
         WebView web = activeBrowser();
+        if (address.hasFocus() && isPlaylistPage(typedLink)) {
+            sendAlbumCommand(typedLink, enqueue);
+            return;
+        }
         if (address.hasFocus() && isYouTubeVideo(typedLink)) {
             sendAudioCommand(typedLink, enqueue);
             return;
@@ -750,14 +777,208 @@ public final class MainActivity extends Activity {
             try {
                 currentUrl = new JSONArray("[" + raw + "]").getString(0);
             } catch (Exception ignored) { }
-            if (isYouTubeVideo(currentUrl)) {
+            if (isPlaylistPage(currentUrl)) {
+                sendAlbumCommand(currentUrl, enqueue);
+            } else if (isYouTubeVideo(currentUrl)) {
                 sendAudioCommand(currentUrl, enqueue);
+            } else if (isPlaylistPage(typedLink)) {
+                sendAlbumCommand(typedLink, enqueue);
             } else if (isYouTubeVideo(typedLink)) {
                 sendAudioCommand(typedLink, enqueue);
             } else {
                 toast("Pilih satu video/lagu dulu atau tempel link YouTube watch.");
             }
         });
+    }
+
+    private String albumUrl(String link) {
+        try {
+            Uri uri = Uri.parse(link);
+            String host = uri.getHost();
+            if (host == null) return null;
+            host = host.toLowerCase(Locale.ROOT);
+            if (!host.equals("youtube.com") && !host.endsWith(".youtube.com") && !host.equals("youtu.be")) return null;
+            String id = uri.getQueryParameter("list");
+            if (id == null || !id.matches("[A-Za-z0-9_-]+")) return null;
+            return "https://www.youtube.com/playlist?list=" + id;
+        } catch (Exception e) { return null; }
+    }
+
+    private boolean isPlaylistPage(String link) {
+        try {
+            return "/playlist".equals(Uri.parse(link).getPath()) && albumUrl(link) != null;
+        } catch (Exception e) { return false; }
+    }
+
+    private void chooseAlbumAction() {
+        String typed = address.getText().toString().trim();
+        WebView web = activeBrowser();
+        if (address.hasFocus() && albumUrl(typed) != null) {
+            showAlbumActions(typed);
+            return;
+        }
+        web.evaluateJavascript("window.location.href", raw -> {
+            String current = web.getUrl();
+            try { current = new JSONArray("[" + raw + "]").getString(0); }
+            catch (Exception ignored) { }
+            if (albumUrl(current) != null) {
+                showAlbumActions(current);
+            } else if (albumUrl(typed) != null) {
+                showAlbumActions(typed);
+            } else {
+                web.evaluateJavascript("(function(){var a=document.querySelectorAll('a[href]');for(var i=0;i<a.length;i++){try{var u=new URL(a[i].href,location.href);var id=u.searchParams.get('list');if(id&&id.indexOf('OLAK5uy_')===0)return 'https://www.youtube.com/playlist?list='+id;}catch(e){}}return '';})()", found -> {
+                    String link = "";
+                    try { link = new JSONArray("[" + found + "]").getString(0); }
+                    catch (Exception ignored) { }
+                    if (albumUrl(link) != null) showAlbumActions(link);
+                    else promptAlbumLink();
+                });
+            }
+        });
+    }
+
+    private void promptAlbumLink() {
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint("YouTube / YouTube Music playlist link");
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Import album / playlist")
+                .setMessage("Open an album or paste its public Share link containing list=.")
+                .setView(input)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Continue", (d,w) -> {
+                    String link = input.getText().toString().trim();
+                    if (albumUrl(link) != null) showAlbumActions(link);
+                    else toast("Link album/playlist tidak valid.");
+                }).show();
+    }
+
+    private void showAlbumActions(String link) {
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Import album / playlist")
+                .setItems(new String[]{"Play all now", "Add all to queue"}, (d,w) -> sendAlbumCommand(link, w == 1))
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    private void sendAlbumCommand(String link, boolean append) {
+        String url = albumUrl(link);
+        if (url == null) { toast("Link album/playlist tidak valid."); return; }
+        pauseWebAudio(activeBrowser());
+        Intent intent = new Intent(this, PlaybackService.class);
+        intent.setAction(append ? PlaybackService.ACTION_QUEUE_ALBUM : PlaybackService.ACTION_PLAY_ALBUM);
+        intent.putExtra(PlaybackService.EXTRA_URL, url);
+        startService(intent);
+        switchTo(PLAYER_TAB);
+        toast("Loading album tracks in order…");
+    }
+
+    private android.content.SharedPreferences playlistPrefs() {
+        return getSharedPreferences("saved_playlists_v1", MODE_PRIVATE);
+    }
+
+    private JSONArray readSavedPlaylists() {
+        try { return new JSONArray(playlistPrefs().getString("lists", "[]")); }
+        catch (Exception e) { return new JSONArray(); }
+    }
+
+    private void writeSavedPlaylists(JSONArray lists) {
+        playlistPrefs().edit().putString("lists", lists.toString()).apply();
+    }
+
+    private void saveCurrentPlaylist() {
+        if (controller == null || controller.getMediaItemCount() == 0) {
+            toast("Playlist masih kosong.");
+            return;
+        }
+        JSONArray tracks = new JSONArray();
+        for (int i = 0; i < controller.getMediaItemCount(); i++) {
+            MediaItem item = controller.getMediaItemAt(i);
+            if (isYouTubeVideo(item.mediaId)) tracks.put(item.mediaId);
+        }
+        if (tracks.length() == 0) { toast("Tidak ada track untuk disimpan."); return; }
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint("Playlist name");
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Save playlist (" + tracks.length() + " tracks)")
+                .setView(input)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Save", (d,w) -> {
+                    String name = input.getText().toString().trim();
+                    if (name.isEmpty()) name = "Playlist " + new java.text.SimpleDateFormat("dd MMM HH:mm", Locale.US).format(new java.util.Date());
+                    try {
+                        org.json.JSONObject entry = new org.json.JSONObject();
+                        entry.put("name", name);
+                        entry.put("tracks", tracks);
+                        JSONArray lists = readSavedPlaylists();
+                        lists.put(entry);
+                        writeSavedPlaylists(lists);
+                        toast("Saved: " + name);
+                    } catch (Exception e) { toast("Could not save playlist."); }
+                }).show();
+    }
+
+    private void showSavedPlaylists() {
+        JSONArray lists = readSavedPlaylists();
+        if (lists.length() == 0) {
+            new android.app.AlertDialog.Builder(this).setTitle("Saved playlists")
+                    .setMessage("No saved playlists. Add tracks, then choose Save playlist.")
+                    .setPositiveButton("OK", null).show();
+            return;
+        }
+        String[] names = new String[lists.length()];
+        for (int i = 0; i < names.length; i++) {
+            org.json.JSONObject entry = lists.optJSONObject(i);
+            JSONArray tracks = entry == null ? null : entry.optJSONArray("tracks");
+            names[i] = (entry == null ? "Playlist" : entry.optString("name", "Playlist"))
+                    + "  (" + (tracks == null ? 0 : tracks.length()) + " tracks)";
+        }
+        new android.app.AlertDialog.Builder(this).setTitle("Saved playlists")
+                .setItems(names, (d,w) -> savedPlaylistActions(lists, w))
+                .setNegativeButton("Close", null).show();
+    }
+
+    private void savedPlaylistActions(JSONArray lists, int index) {
+        org.json.JSONObject entry = lists.optJSONObject(index);
+        if (entry == null) return;
+        new android.app.AlertDialog.Builder(this).setTitle(entry.optString("name", "Playlist"))
+                .setItems(new String[]{"Play all now", "Add all to queue", "Rename", "Delete"}, (d,w) -> {
+                    if (w == 0 || w == 1) {
+                        JSONArray tracks = entry.optJSONArray("tracks");
+                        java.util.ArrayList<String> urls = new java.util.ArrayList<>();
+                        if (tracks != null) for (int i = 0; i < tracks.length(); i++) {
+                            String url = tracks.optString(i);
+                            if (isYouTubeVideo(url)) urls.add(url);
+                        }
+                        if (urls.isEmpty()) { toast("Playlist kosong."); return; }
+                        Intent intent = new Intent(this, PlaybackService.class);
+                        intent.setAction(w == 0 ? PlaybackService.ACTION_PLAY_LIST : PlaybackService.ACTION_QUEUE_LIST);
+                        intent.putStringArrayListExtra(PlaybackService.EXTRA_URLS, urls);
+                        startService(intent);
+                        toast("Loading saved playlist…");
+                    } else if (w == 2) {
+                        EditText input = new EditText(this);
+                        input.setSingleLine(true);
+                        input.setText(entry.optString("name"));
+                        new android.app.AlertDialog.Builder(this).setTitle("Rename playlist").setView(input)
+                                .setNegativeButton("Cancel", null).setPositiveButton("Save", (dialog,which) -> {
+                                    String name = input.getText().toString().trim();
+                                    if (!name.isEmpty()) try {
+                                        entry.put("name", name);
+                                        writeSavedPlaylists(lists);
+                                    } catch (Exception ignored) { }
+                                    showSavedPlaylists();
+                                }).show();
+                    } else {
+                        new android.app.AlertDialog.Builder(this).setTitle("Delete saved playlist?")
+                                .setMessage("This removes the saved list, not the current queue or history.")
+                                .setNegativeButton("Cancel", null).setPositiveButton("Delete", (dialog,which) -> {
+                                    lists.remove(index);
+                                    writeSavedPlaylists(lists);
+                                    showSavedPlaylists();
+                                }).show();
+                    }
+                }).setNegativeButton("Back", (d,w) -> showSavedPlaylists()).show();
     }
 
     private boolean isYouTubeVideo(String link) {
@@ -821,7 +1042,7 @@ public final class MainActivity extends Activity {
             switchTo(lastBrowserTab);
         address.setText(shared);
         addressDrafts[currentTab] = shared;
-        if (isYouTubeVideo(shared)) activeBrowser().loadUrl(shared);
+        if (isYouTubeVideo(shared) || isPlaylistPage(shared)) activeBrowser().loadUrl(shared);
     }
 
     @Override protected void onNewIntent(Intent intent) {
