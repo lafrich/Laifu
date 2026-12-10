@@ -29,6 +29,11 @@ public final class PlaybackService extends MediaSessionService {
     public static final String ACTION_PLAY_URL = "art.lafrich.screenoff.PLAY_URL";
     public static final String ACTION_QUEUE_URL = "art.lafrich.screenoff.QUEUE_URL";
     public static final String ACTION_CLEAR_QUEUE = "art.lafrich.screenoff.CLEAR_QUEUE";
+    public static final String ACTION_PLAY_ALBUM = "art.lafrich.screenoff.PLAY_ALBUM";
+    public static final String ACTION_QUEUE_ALBUM = "art.lafrich.screenoff.QUEUE_ALBUM";
+    public static final String ACTION_PLAY_LIST = "art.lafrich.screenoff.PLAY_LIST";
+    public static final String ACTION_QUEUE_LIST = "art.lafrich.screenoff.QUEUE_LIST";
+    public static final String EXTRA_URLS = "urls";
     public static final String EXTRA_URL = "url";
     public static final String EXTRA_POSITION_MS = "position_ms";
 
@@ -104,6 +109,36 @@ public final class PlaybackService extends MediaSessionService {
                 persistCurrentPosition();
                 player.stop();
                 player.clearMediaItems();
+            } else if (ACTION_PLAY_ALBUM.equals(intent.getAction())
+                    || ACTION_QUEUE_ALBUM.equals(intent.getAction())
+                    || ACTION_PLAY_LIST.equals(intent.getAction())
+                    || ACTION_QUEUE_LIST.equals(intent.getAction())) {
+                boolean replace = ACTION_PLAY_ALBUM.equals(intent.getAction())
+                        || ACTION_PLAY_LIST.equals(intent.getAction());
+                int requestId = replace ? generation.incrementAndGet() : generation.get();
+                String album = intent.getStringExtra(EXTRA_URL);
+                java.util.ArrayList<String> saved = intent.getStringArrayListExtra(EXTRA_URLS);
+                worker.execute(() -> {
+                    try {
+                        if (generation.get() != requestId) return;
+                        java.util.ArrayList<String> urls = saved != null ? saved
+                                : YouTubeResolver.playlistUrls(album);
+                        boolean first = replace;
+                        for (String link : urls) {
+                            if (generation.get() != requestId) return;
+                            if (resolveAndApply(link, requestId, first, 0L)) first = false;
+                        }
+                        main.post(() -> {
+                            if (generation.get() == requestId)
+                                Toast.makeText(this, "Album/playlist selesai dimuat. Track yang tidak tersedia dilewati.", Toast.LENGTH_LONG).show();
+                        });
+                    } catch (Exception error) {
+                        main.post(() -> {
+                            if (generation.get() == requestId)
+                                Toast.makeText(this, "Gagal membuka album/playlist: " + error.getMessage(), Toast.LENGTH_LONG).show();
+                        });
+                    }
+                });
             } else if (playNow || queueNext) {
                 String link = intent.getStringExtra(EXTRA_URL);
                 if (link != null && !link.trim().isEmpty()) {
@@ -119,8 +154,8 @@ public final class PlaybackService extends MediaSessionService {
         return START_NOT_STICKY;
     }
 
-    private void resolveAndApply(String link, int requestId, boolean playNow, long resumeMs) {
-        if (generation.get() != requestId) return;
+    private boolean resolveAndApply(String link, int requestId, boolean playNow, long resumeMs) {
+        if (generation.get() != requestId) return false;
         try {
             YouTubeResolver.Result stream = YouTubeResolver.resolve(link);
             main.post(() -> {
@@ -152,6 +187,7 @@ public final class PlaybackService extends MediaSessionService {
                     // The MediaSession publishes Next/Previous when available.
                 }
             });
+            return true;
         } catch (Exception error) {
             Log.e("YouTubeScreenOff", "Cannot resolve stream: " + link, error);
             main.post(() -> {
@@ -163,6 +199,7 @@ public final class PlaybackService extends MediaSessionService {
                                 + error.getClass().getSimpleName() + " — " + details,
                         Toast.LENGTH_LONG).show();
             });
+            return false;
         }
     }
 
