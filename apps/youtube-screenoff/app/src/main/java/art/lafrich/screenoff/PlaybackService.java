@@ -74,8 +74,18 @@ public final class PlaybackService extends MediaSessionService {
                         .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
                         .setUsage(C.USAGE_MEDIA)
                         .build(), true);
-        player.setRepeatMode(Player.REPEAT_MODE_OFF);
+        android.content.SharedPreferences modes = getSharedPreferences("playback_modes", MODE_PRIVATE);
+        int repeat = modes.getInt("repeat", Player.REPEAT_MODE_OFF);
+        player.setRepeatMode(repeat == Player.REPEAT_MODE_ONE || repeat == Player.REPEAT_MODE_ALL
+                ? repeat : Player.REPEAT_MODE_OFF);
+        player.setShuffleModeEnabled(modes.getBoolean("shuffle", false));
         player.addListener(new Player.Listener() {
+            @Override public void onShuffleModeEnabledChanged(boolean enabled) {
+                modes.edit().putBoolean("shuffle", enabled).apply();
+            }
+            @Override public void onRepeatModeChanged(int mode) {
+                modes.edit().putInt("repeat", mode).apply();
+            }
             @Override public void onIsPlayingChanged(boolean playing) {
                 if (playing) markCurrentAsPlayed();
                 else persistCurrentPosition();
@@ -182,7 +192,14 @@ public final class PlaybackService extends MediaSessionService {
                     player.prepare();
                     player.play();
                 } else {
+                    boolean ended = player.getPlaybackState() == Player.STATE_ENDED;
+                    int appended = player.getMediaItemCount();
                     player.addMediaItem(item);
+                    if (ended) {
+                        player.seekTo(appended, 0);
+                        player.prepare();
+                        player.play();
+                    }
                     // ExoPlayer automatically advances into the next queued item.
                     // The MediaSession publishes Next/Previous when available.
                 }
