@@ -15,7 +15,7 @@ dependencyResolutionManagement {
             forRepository {
                 maven { url = uri("https://jitpack.io") }
             }
-            filter { includeGroupByRegex("com[.]github[.]teamnewpipe([.].*)?") }
+            filter { includeGroupByRegex("(?i)com[.]github[.]teamnewpipe([.].*)?") }
         }
         maven { url = uri(System.getenv("MAVEN_CENTRAL_MIRROR") ?: "https://maven-central.storage-download.googleapis.com/maven2/") }
         mavenCentral()
