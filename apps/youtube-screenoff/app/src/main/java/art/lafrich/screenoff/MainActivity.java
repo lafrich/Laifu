@@ -102,7 +102,10 @@ public final class MainActivity extends Activity {
     private final java.util.concurrent.ExecutorService offlineWorker = java.util.concurrent.Executors.newSingleThreadExecutor();
     private boolean offlineBusy;
     private TextView offlineStatus;
-    private Button offlineTrackButton;
+    private TextView nowOffline, miniOffline, autoSaveNotice;
+    private LinearLayout detailControlsHost, miniWrapper, navBar, brandBar;
+    private long offlineRevision = -1;
+    private String previousSaveStatus = "";
     private LinearLayout libraryList, fullControls, fullTimeline, queueRows, compactHead;
     private Button libraryTab, compactPlay, compactNext, shuffleBtn, repeatBtn;
     private android.widget.ImageView artwork, miniArtwork;
@@ -125,6 +128,7 @@ public final class MainActivity extends Activity {
         @Override public void run() {
             if (!tickerRunning || destroyed) return;
             refreshProgress();
+            refreshOfflineIndicators();
             uiHandler.postDelayed(this, 500);
         }
     };
@@ -142,6 +146,7 @@ public final class MainActivity extends Activity {
         root.setPadding(dp(12), dp(8), dp(12), dp(4));
 
         LinearLayout brandRow = new LinearLayout(this);
+        brandBar = brandRow;
         brandRow.setGravity(Gravity.CENTER_VERTICAL);
         brandRow.setPadding(dp(9), dp(5), dp(9), dp(5));
         brandRow.setBackground(round(BG, 12));
@@ -157,12 +162,13 @@ public final class MainActivity extends Activity {
         root.addView(brandRow, new LinearLayout.LayoutParams(-1, dp(48)));
 
         LinearLayout tabRow = new LinearLayout(this);
+        navBar = tabRow;
         tabRow.setPadding(0, dp(5), 0, 0);
-        youtubeTab = button("▣  Video", PAPER);
-        musicTab = button("♪  Music", PAPER);
+        youtubeTab = navButton("Video", "video");
+        musicTab = navButton("Music", "music");
         playerTab = button("Now playing", PAPER);
-        historyTab = button("◷  History", PAPER);
-        libraryTab = button("▤  Library", PAPER);
+        historyTab = navButton("History", "history");
+        libraryTab = navButton("Library", "library");
         tabRow.addView(musicTab, tabParams(0));
         tabRow.addView(youtubeTab, tabParams(4));
         tabRow.addView(libraryTab, tabParams(4));
@@ -186,8 +192,8 @@ public final class MainActivity extends Activity {
         address.setBackground(lcd());
         linkRow.addView(address, new LinearLayout.LayoutParams(0, dp(48), 1));
 
-        Button go = button("Go", RED);
-        LinearLayout.LayoutParams goParams = new LinearLayout.LayoutParams(dp(72), dp(48));
+        Button go = playerIcon("search", "Search or open link", false);
+        LinearLayout.LayoutParams goParams = new LinearLayout.LayoutParams(dp(48), dp(48));
         goParams.leftMargin = dp(8);
         linkRow.addView(go, goParams);
         go.setOnClickListener(v -> navigate());
@@ -223,11 +229,11 @@ public final class MainActivity extends Activity {
 
         playRow = new LinearLayout(this);
         playRow.setOrientation(LinearLayout.HORIZONTAL);
-        playButton = button("Play now", RED);
+        playButton = button("▶  Play", RED);
         playRow.addView(playButton, new LinearLayout.LayoutParams(0, dp(50), 1));
         playButton.setOnClickListener(v -> playSelected(false));
 
-        Button enqueueButton = button("+ Queue", 0xff303b50);
+        Button enqueueButton = button("+ Queue", PAPER);
         LinearLayout.LayoutParams queueParams = new LinearLayout.LayoutParams(0, dp(50), 0.65f);
         queueParams.leftMargin = dp(8);
         playRow.addView(enqueueButton, queueParams);
@@ -262,7 +268,7 @@ public final class MainActivity extends Activity {
     }
 
     private LinearLayout.LayoutParams tabParams(int left) {
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(42), 1);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(56), 1);
         p.leftMargin = dp(left);
         return p;
     }
@@ -275,7 +281,7 @@ public final class MainActivity extends Activity {
         detail.setPadding(dp(16), dp(18), dp(16), dp(18));
 
         LinearLayout playerHeading = new LinearLayout(this);
-        Button closePlayer = button("⌄", PAPER);
+        Button closePlayer = playerIcon("down", "Close now playing", false);
         closePlayer.setTextSize(24);
         closePlayer.setContentDescription("Close now playing");
         closePlayer.setOnClickListener(v -> switchTo(playerReturnTab));
@@ -283,16 +289,7 @@ public final class MainActivity extends Activity {
         TextView eyebrow = label("NOW PLAYING", 13, MUTED, true);
         eyebrow.setGravity(Gravity.CENTER);
         playerHeading.addView(eyebrow, new LinearLayout.LayoutParams(0, dp(44), 1));
-        offlineTrackButton = button("↓", PAPER);
-        offlineTrackButton.setTextSize(22);
-        offlineTrackButton.setContentDescription("Save current track offline");
-        offlineTrackButton.setOnClickListener(v -> {
-            if (controller == null || controller.getCurrentMediaItem() == null) { toast("No track playing"); return; }
-            java.util.ArrayList<String> ids = new java.util.ArrayList<>();
-            ids.add(controller.getCurrentMediaItem().mediaId);
-            confirmOfflineSave(ids);
-        });
-        playerHeading.addView(offlineTrackButton, new LinearLayout.LayoutParams(dp(48), dp(44)));
+        playerHeading.addView(new View(this), new LinearLayout.LayoutParams(dp(48), dp(44)));
         detail.addView(playerHeading);
         artwork = new android.widget.ImageView(this);
         artwork.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
@@ -308,7 +305,8 @@ public final class MainActivity extends Activity {
         detailTitle = label("Nothing playing yet", 23, INK, true);
         detailTitle.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         detailTitle.setBackgroundColor(Color.TRANSPARENT);
-        detailTitle.setPadding(dp(12), dp(12), dp(12), dp(12));
+        detailTitle.setPadding(0, dp(12), 0, dp(2));
+        detailTitle.setMaxLines(2);
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(-1, -2);
         titleParams.topMargin = dp(8);
         detail.addView(detailTitle, titleParams);
@@ -316,8 +314,15 @@ public final class MainActivity extends Activity {
         artistLabel = label("YouTube / Music", 14, MUTED, false);
         TextView desc = artistLabel;
         LinearLayout.LayoutParams descParams = new LinearLayout.LayoutParams(-1, -2);
-        descParams.topMargin = dp(8);
+        descParams.topMargin = dp(2);
         detail.addView(desc, descParams);
+        nowOffline = label("", 13, RED, true);
+        nowOffline.setPadding(0, dp(7), 0, dp(4));
+        detail.addView(nowOffline);
+        detailControlsHost = new LinearLayout(this);
+        detailControlsHost.setOrientation(LinearLayout.VERTICAL);
+        detailControlsHost.setPadding(0, dp(8), 0, dp(8));
+        detail.addView(detailControlsHost);
 
         LinearLayout queueHeader = new LinearLayout(this);
         queueHeader.setGravity(Gravity.CENTER_VERTICAL);
@@ -361,19 +366,11 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams savedRowParams = new LinearLayout.LayoutParams(-1, -2);
         savedRowParams.topMargin = dp(10);
         detail.addView(savedRow, savedRowParams);
-        Button offlineQueue = button("↓ Save queue offline", PAPER);
-        offlineQueue.setOnClickListener(v -> {
-            java.util.ArrayList<String> ids = new java.util.ArrayList<>();
-            if (controller != null) for (int i = 0; i < controller.getMediaItemCount(); i++)
-                ids.add(controller.getMediaItemAt(i).mediaId);
-            confirmOfflineSave(ids);
-        });
-        detail.addView(offlineQueue, new LinearLayout.LayoutParams(-1, dp(44)));
         savePlaylist.setOnClickListener(v -> saveCurrentPlaylist());
         savedPlaylists.setOnClickListener(v -> switchTo(LIBRARY_TAB));
 
         TextView note = label(
-                "Add songs with + Queue, or import an entire album with Album / list. Save after all tracks finish loading.",
+                "Audio is saved automatically before it plays. Save a playlist after all its tracks finish loading.",
                 12, MUTED, false);
         LinearLayout.LayoutParams noteParams = new LinearLayout.LayoutParams(-1, -2);
         noteParams.topMargin = dp(12);
@@ -396,10 +393,12 @@ public final class MainActivity extends Activity {
         add.setOnClickListener(v -> saveCurrentPlaylist());
         outer.addView(header);
         LinearLayout offlineActions = new LinearLayout(this);
-        Button offline = button("↓ Offline tracks", RED);
+        Button offline = button("Offline tracks", RED);
         Button importLocal = button("+ Import audio", PAPER);
         offlineActions.addView(offline, new LinearLayout.LayoutParams(0, dp(46), 1));
-        offlineActions.addView(importLocal, new LinearLayout.LayoutParams(0, dp(46), 1));
+        LinearLayout.LayoutParams importParams = new LinearLayout.LayoutParams(0, dp(46), 1);
+        importParams.leftMargin = dp(8);
+        offlineActions.addView(importLocal, importParams);
         offline.setOnClickListener(v -> showOfflineTracks());
         importLocal.setOnClickListener(v -> {
             Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -412,6 +411,9 @@ public final class MainActivity extends Activity {
         offlineStatus = label("", 12, MUTED, false);
         offlineStatus.setPadding(dp(4), dp(8), dp(4), dp(8));
         outer.addView(offlineStatus);
+        autoSaveNotice = label("Auto-save is on. Only play online audio you own or have permission to download. Keep the app open until saving finishes.", 12, MUTED, false);
+        autoSaveNotice.setPadding(dp(4), 0, dp(4), dp(10));
+        outer.addView(autoSaveNotice);
         TextView subtitle = label("PLAYLISTS  •  SAVED ON THIS DEVICE", 11, MUTED, true);
         subtitle.setPadding(0, dp(12), 0, dp(12));
         outer.addView(subtitle);
@@ -425,7 +427,7 @@ public final class MainActivity extends Activity {
     private void refreshLibrary() {
         if (libraryList == null) return;
         libraryList.removeAllViews();
-        if (!offlineBusy && offlineStatus != null) offlineStatus.setText(OfflineAudio.list(this).size() + " offline tracks saved on this device");
+        updateLibraryStatus();
         JSONArray lists = readSavedPlaylists();
         if (lists.length() == 0) {
             TextView empty = label("Your playlists live here.\nAdd songs or an album, then save your queue.", 15, MUTED, false);
@@ -451,13 +453,17 @@ public final class MainActivity extends Activity {
             TextView name = label(entry.optString("name", "Playlist"), 16, INK, true);
             name.setMaxLines(2);
             titles.addView(name);
-            titles.addView(label("Playlist  •  " + (tracks == null ? 0 : tracks.length()) + " tracks", 12, MUTED, false));
+            int total = tracks == null ? 0 : tracks.length(), saved = 0;
+            if (tracks != null) for (int k = 0; k < total; k++)
+                if (OfflineAudio.find(this, tracks.optString(k)) != null) saved++;
+            titles.addView(label("Playlist  •  " + total + " tracks", 12, MUTED, false));
+            titles.addView(label(saved == total && total > 0 ? "✓ Available offline" : saved + "/" + total + " saved offline", 12, saved == total && total > 0 ? RED : MUTED, true));
             row.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
-            Button play = button("▶", RED);
+            Button play = playerIcon("play", "Play playlist", true);
             play.setContentDescription("Play " + entry.optString("name"));
             play.setOnClickListener(v -> playSavedEntry(entry, false));
             row.addView(play, new LinearLayout.LayoutParams(dp(44), dp(44)));
-            Button more = button("⋮", PAPER);
+            Button more = playerIcon("more", "Playlist options", false);
             more.setContentDescription("Playlist options");
             more.setOnClickListener(v -> savedPlaylistActions(lists, index));
             row.addView(more, new LinearLayout.LayoutParams(dp(40), dp(44)));
@@ -553,7 +559,8 @@ public final class MainActivity extends Activity {
             card.addView(title);
 
             String details = date.format(new java.util.Date(entry.playedAt))
-                    + "   /   LAST POS " + formatTime(entry.positionMs);
+                    + "  •  " + formatTime(entry.positionMs)
+                    + (OfflineAudio.find(this, entry.url) != null ? "  •  ✓ Offline" : "  •  Not saved");
             TextView info = label(details, 11, MUTED, false);
             info.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
             LinearLayout.LayoutParams infoParams = new LinearLayout.LayoutParams(-1, -2);
@@ -619,7 +626,17 @@ public final class MainActivity extends Activity {
         miniTitle.setPadding(dp(8), dp(6), dp(8), dp(6));
         miniTitle.setSingleLine(true);
         miniTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        head.addView(miniTitle, new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout miniText = new LinearLayout(this);
+        miniText.setOrientation(LinearLayout.VERTICAL);
+        miniText.setPadding(dp(8), 0, dp(4), 0);
+        miniTitle.setPadding(0,0,0,0);
+        miniText.addView(miniTitle);
+        miniOffline = label("", 11, RED, false);
+        miniOffline.setSingleLine(true);
+        miniOffline.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        miniText.addView(miniOffline);
+        miniOffline.setOnClickListener(v -> switchTo(PLAYER_TAB));
+        head.addView(miniText, new LinearLayout.LayoutParams(0, -2, 1));
         miniQueue = label("0/0", 11, RED, false);
         miniQueue.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
         miniQueue.setPadding(dp(4), dp(6), dp(8), dp(6));
@@ -628,12 +645,12 @@ public final class MainActivity extends Activity {
         head.addView(miniQueue, queuePosition);
         miniTitle.setOnClickListener(v -> switchTo(PLAYER_TAB));
         miniQueue.setVisibility(View.GONE);
-        compactPlay = button("▶", PAPER);
+        compactPlay = playerIcon("play", "Play or pause", false);
         compactPlay.setContentDescription("Play or pause");
         compactPlay.setTextSize(22);
         compactPlay.setOnClickListener(v -> togglePlayback());
         head.addView(compactPlay, new LinearLayout.LayoutParams(dp(42), dp(44)));
-        compactNext = button("⏭", PAPER);
+        compactNext = playerIcon("next", "Next track", false);
         compactNext.setContentDescription("Next track");
         compactNext.setTextSize(19);
         compactNext.setOnClickListener(v -> nextTrack());
@@ -646,18 +663,18 @@ public final class MainActivity extends Activity {
 
         LinearLayout timeline = new LinearLayout(this);
         fullTimeline = timeline;
-        timeline.setOrientation(LinearLayout.HORIZONTAL);
+        timeline.setOrientation(LinearLayout.VERTICAL);
         progress = new SeekBar(this);
         progress.setMax(1000);
         progress.setProgressTintList(ColorStateList.valueOf(RED));
         progress.setThumbTintList(ColorStateList.valueOf(RED));
         progress.setProgressBackgroundTintList(ColorStateList.valueOf(0xff555555));
-        timeline.addView(progress, new LinearLayout.LayoutParams(0, dp(32), 1));
+        timeline.addView(progress, new LinearLayout.LayoutParams(-1, dp(32)));
         timeInfo = label("00:00 / --:--", 11, INK, false);
         timeInfo.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
-        timeInfo.setGravity(Gravity.CENTER_VERTICAL);
-        timeline.addView(timeInfo, new LinearLayout.LayoutParams(-2, dp(32)));
-        card.addView(timeline);
+        timeInfo.setGravity(Gravity.CENTER);
+        timeline.addView(timeInfo, new LinearLayout.LayoutParams(-1, dp(24)));
+        detailControlsHost.addView(timeline);
         progress.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onStartTrackingTouch(SeekBar seekBar) {
                 dragging = true;
@@ -678,13 +695,13 @@ public final class MainActivity extends Activity {
         fullControls.setOrientation(LinearLayout.VERTICAL);
         buttons.setOrientation(LinearLayout.HORIZONTAL);
         Button backward = button("−15", PAPER);
-        prevBtn = button("⏮", PAPER);
-        playPauseBtn = button("▶", RED);
-        nextBtn = button("⏭", PAPER);
+        prevBtn = playerIcon("prev", "Previous track", false);
+        playPauseBtn = playerIcon("play", "Play or pause", true);
+        nextBtn = playerIcon("next", "Next track", false);
         Button forward = button("+15", PAPER);
         speedBtn = button("1×", PAPER);
-        shuffleBtn = button("Shuffle", PAPER);
-        repeatBtn = button("Repeat", PAPER);
+        shuffleBtn = playerIcon("shuffle", "Shuffle off", false);
+        repeatBtn = playerIcon("repeat", "Repeat off", false);
         shuffleBtn.setOnClickListener(v -> {
             if (controller != null && controller.isCommandAvailable(Player.COMMAND_SET_SHUFFLE_MODE))
                 controller.setShuffleModeEnabled(!controller.getShuffleModeEnabled());
@@ -700,9 +717,11 @@ public final class MainActivity extends Activity {
         prevBtn.setTextSize(22);
         nextBtn.setTextSize(22);
         Button[] all = {shuffleBtn, prevBtn, playPauseBtn, nextBtn, repeatBtn};
+        buttons.setGravity(Gravity.CENTER_VERTICAL);
         for (int i = 0; i < all.length; i++) {
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(42), 1);
-            if (i != 0) p.leftMargin = dp(4);
+            LinearLayout.LayoutParams p = i == 2
+                    ? new LinearLayout.LayoutParams(dp(62), dp(62))
+                    : new LinearLayout.LayoutParams(0, dp(52), 1);
             buttons.addView(all[i], p);
         }
         backward.setOnClickListener(v -> jump(-15000));
@@ -716,9 +735,10 @@ public final class MainActivity extends Activity {
         for (Button b : new Button[]{backward, speedBtn, forward})
             extras.addView(b, new LinearLayout.LayoutParams(0, dp(34), 1));
         fullControls.addView(extras);
-        card.addView(fullControls);
+        detailControlsHost.addView(fullControls);
 
         LinearLayout wrapper = new LinearLayout(this);
+        miniWrapper = wrapper;
         wrapper.setOrientation(LinearLayout.VERTICAL);
         wrapper.addView(card, outerParams);
         return wrapper;
@@ -768,33 +788,25 @@ public final class MainActivity extends Activity {
             artistLabel.setText(artist == null ? "YouTube / Music" : artist);
         }
         refreshArtwork(item);
-        if (offlineTrackButton != null) {
-            boolean available = item != null && OfflineAudio.find(this, item.mediaId) != null;
-            offlineTrackButton.setText(available ? "✓" : "↓");
-            offlineTrackButton.setTextColor(available ? RED : INK);
-            offlineTrackButton.setEnabled(item != null);
-        }
+        refreshOfflineIndicators();
         if (compactPlay != null) {
-            compactPlay.setText(controller != null && controller.getPlayWhenReady() && controller.getPlaybackState() != Player.STATE_ENDED ? "Ⅱ" : "▶");
+            changeIcon(compactPlay, isPlayingNow() ? "pause" : "play", INK);
             compactPlay.setEnabled(hasItem);
             compactNext.setEnabled(hasItem && controller.hasNextMediaItem());
         }
         if (shuffleBtn != null && controller != null) {
             boolean shuffled = controller.getShuffleModeEnabled();
-            shuffleBtn.setText(shuffled ? "Shuffle ✓" : "Shuffle");
-            shuffleBtn.setTextColor(shuffled ? RED : MUTED);
+            changeIcon(shuffleBtn, "shuffle", shuffled ? RED : MUTED);
             shuffleBtn.setContentDescription(shuffled ? "Shuffle on" : "Shuffle off");
             int mode = controller.getRepeatMode();
-            repeatBtn.setText(mode == Player.REPEAT_MODE_ONE ? "Repeat 1" :
-                    mode == Player.REPEAT_MODE_ALL ? "Repeat all" : "Repeat");
-            repeatBtn.setTextColor(mode == Player.REPEAT_MODE_OFF ? MUTED : RED);
+            changeIcon(repeatBtn, mode == Player.REPEAT_MODE_ONE ? "repeat1" : "repeat", mode == Player.REPEAT_MODE_OFF ? MUTED : RED);
             repeatBtn.setContentDescription(mode == Player.REPEAT_MODE_ONE ? "Repeat one" :
                     mode == Player.REPEAT_MODE_ALL ? "Repeat all" : "Repeat off");
         }
         refreshQueueRows(hasItem, count, index);
 
         if (playPauseBtn != null) {
-            playPauseBtn.setText(controller != null && controller.getPlayWhenReady() ? "Ⅱ" : "▶");
+            changeIcon(playPauseBtn, isPlayingNow() ? "pause" : "play", BG);
             playPauseBtn.setEnabled(hasItem);
             prevBtn.setEnabled(hasItem && controller.hasPreviousMediaItem());
             nextBtn.setEnabled(hasItem && controller.hasNextMediaItem());
@@ -821,31 +833,48 @@ public final class MainActivity extends Activity {
         refreshProgress();
     }
 
-    private void confirmOfflineSave(java.util.ArrayList<String> ids) {
-        ids.removeIf(id -> OfflineAudio.find(this,id) != null || !isYouTubeVideo(id));
-        if (ids.isEmpty()) { toast("No new online tracks to save."); return; }
-        if (offlineBusy) { toast("An offline import is already running."); return; }
-        new android.app.AlertDialog.Builder(this)
-                .setTitle("Save " + ids.size() + " track(s) offline")
-                .setMessage("Only save audio you own or have permission to download. Keep the app open and online until finished. Saved audio is stored privately on this device.")
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Save authorized audio", (d,w) -> {
-                    offlineBusy = true;
-                    offlineWorker.execute(() -> {
-                        int done = 0, failures = 0;
-                        for (String id : ids) {
-                            if (Thread.currentThread().isInterrupted()) break;
-                            try { OfflineAudio.downloadAuthorized(this, id); done++; }
-                            catch (Exception e) { failures++; }
-                            final int a = done, b = failures;
-                            runOnUiThread(() -> { if (!destroyed) {
-                                if (offlineStatus != null) offlineStatus.setText("Saving offline: " + (a+b) + "/" + ids.size());
-                                refreshPlayer();
-                            } });
-                        }
-                        finishOffline(done, failures);
-                    });
-                }).show();
+    private boolean isPlayingNow() {
+        return controller != null && controller.getPlayWhenReady() && controller.getPlaybackState() != Player.STATE_ENDED;
+    }
+
+    private void updateLibraryStatus() {
+        if (offlineStatus == null) return;
+        String saving = OfflineAudio.saving;
+        String error = OfflineAudio.lastError;
+        if (!saving.isEmpty()) {
+            offlineStatus.setText(saving);
+            offlineStatus.setTextColor(MUTED);
+        } else if (!error.isEmpty()) {
+            offlineStatus.setText(error);
+            offlineStatus.setTextColor(0xffffb86c);
+        } else {
+            offlineStatus.setText("✓ " + OfflineAudio.list(this).size() + " tracks available offline");
+            offlineStatus.setTextColor(RED);
+        }
+    }
+
+    private void refreshOfflineIndicators() {
+        long rev = OfflineAudio.REVISION.get();
+        String status = OfflineAudio.saving + "|" + OfflineAudio.lastError;
+        if (rev != offlineRevision || !status.equals(previousSaveStatus)) {
+            boolean changed = rev != offlineRevision;
+            offlineRevision = rev;
+            previousSaveStatus = status;
+            if (changed && currentTab == LIBRARY_TAB) refreshLibrary();
+            else updateLibraryStatus();
+            if (changed && currentTab == HISTORY_TAB) refreshHistory();
+            if (changed) queueSignature = "";
+        }
+        MediaItem item = controller == null ? null : controller.getCurrentMediaItem();
+        boolean saved = item != null && OfflineAudio.find(this, item.mediaId) != null;
+        String message = !OfflineAudio.saving.isEmpty() ? (saved ? "✓ Offline  •  Saving next track…" : "Saving audio offline…")
+                : saved ? "✓ Available offline" : item != null ? "Not saved offline"
+                : !OfflineAudio.lastError.isEmpty() ? OfflineAudio.lastError : "Auto-save on";
+        int color = saved ? RED : MUTED;
+        if (nowOffline != null) { nowOffline.setText(message); nowOffline.setTextColor(color); }
+        if (miniOffline != null) { miniOffline.setText(message); miniOffline.setTextColor(color); }
+        if (controller != null) refreshQueueRows(controller.getMediaItemCount() > 0,
+                controller.getMediaItemCount(), controller.getCurrentMediaItemIndex());
     }
 
     private void finishOffline(int done, int failures) {
@@ -927,6 +956,7 @@ public final class MainActivity extends Activity {
         StringBuilder signature = new StringBuilder().append(index).append(':').append(count);
         if (hasItem) for (int i = 0; i < count; i++)
             signature.append('|').append(controller.getMediaItemAt(i).mediaId);
+        signature.append(':').append(OfflineAudio.REVISION.get());
         if (signature.toString().equals(queueSignature)) return;
         queueSignature = signature.toString();
         queueRows.removeAllViews();
@@ -937,16 +967,24 @@ public final class MainActivity extends Activity {
         for (int i = 0; i < count; i++) {
             final int target = i;
             CharSequence name = controller.getMediaItemAt(i).mediaMetadata.title;
+            LinearLayout trackRow = new LinearLayout(this);
+            trackRow.setGravity(Gravity.CENTER_VERTICAL);
+            trackRow.setPadding(dp(2), dp(10), dp(2), dp(10));
             TextView track = label((i == index ? "▶  " : (i + 1) + ".  ") +
                     (name == null ? "Track " + (i + 1) : name), 14, i == index ? RED : INK, i == index);
-            track.setPadding(dp(8), dp(12), dp(8), dp(12));
-            track.setOnClickListener(v -> {
+            track.setMaxLines(2);
+            trackRow.addView(track, new LinearLayout.LayoutParams(0, -2, 1));
+            boolean saved = OfflineAudio.find(this, controller.getMediaItemAt(i).mediaId) != null;
+            TextView mark = label(saved ? "✓ Offline" : "Not saved", 11, saved ? RED : MUTED, true);
+            mark.setPadding(dp(8),0,0,0);
+            trackRow.addView(mark);
+            trackRow.setOnClickListener(v -> {
                 if (controller != null && target < controller.getMediaItemCount()) {
                     controller.seekTo(target, 0);
                     controller.play();
                 }
             });
-            queueRows.addView(track);
+            queueRows.addView(trackRow);
         }
     }
 
@@ -1114,6 +1152,7 @@ public final class MainActivity extends Activity {
         for (int i = 0; i < tabs.length; i++) {
             boolean active = currentTab == i;
             tabs[i].setTextColor(active ? RED : MUTED);
+            if (tabs[i] instanceof GlyphButton) changeIcon(tabs[i], ((GlyphButton)tabs[i]).glyph, active ? INK : MUTED);
             tabs[i].setBackground(round(BG, 8));
         }
 
@@ -1123,6 +1162,9 @@ public final class MainActivity extends Activity {
         historyPage.setVisibility(currentTab == HISTORY_TAB ? View.VISIBLE : View.GONE);
         libraryPage.setVisibility(currentTab == LIBRARY_TAB ? View.VISIBLE : View.GONE);
         boolean full = currentTab == PLAYER_TAB;
+        miniWrapper.setVisibility(full ? View.GONE : View.VISIBLE);
+        navBar.setVisibility(full ? View.GONE : View.VISIBLE);
+        brandBar.setVisibility(full ? View.GONE : View.VISIBLE);
         compactHead.setVisibility(full ? View.GONE : View.VISIBLE);
         fullControls.setVisibility(full ? View.VISIBLE : View.GONE);
         fullTimeline.setVisibility(full ? View.VISIBLE : View.GONE);
@@ -1363,14 +1405,9 @@ public final class MainActivity extends Activity {
         org.json.JSONObject entry = lists.optJSONObject(index);
         if (entry == null) return;
         new android.app.AlertDialog.Builder(this).setTitle(entry.optString("name", "Playlist"))
-                .setItems(new String[]{"Play all now", "Add all to queue", "Rename", "Delete", "Save offline"}, (d,w) -> {
+                .setItems(new String[]{"Play all now", "Add all to queue", "Rename", "Delete"}, (d,w) -> {
                     if (w == 0 || w == 1) {
                         playSavedEntry(entry, w == 1);
-                    } else if (w == 4) {
-                        java.util.ArrayList<String> ids = new java.util.ArrayList<>();
-                        JSONArray tracks = entry.optJSONArray("tracks");
-                        if (tracks != null) for (int i = 0; i < tracks.length(); i++) ids.add(tracks.optString(i));
-                        confirmOfflineSave(ids);
                     } else if (w == 2) {
                         EditText input = new EditText(this);
                         input.setSingleLine(true);
@@ -1516,19 +1553,122 @@ public final class MainActivity extends Activity {
         super.onDestroy();
     }
 
+    private Button playerIcon(String name, String description, boolean primary) {
+        GlyphButton b = new GlyphButton(name, "", primary ? BG : INK);
+        b.setContentDescription(description);
+        b.setBackground(primary ? round(Color.WHITE, 40) : round(Color.TRANSPARENT, 26));
+        return b;
+    }
+
+    private Button navButton(String label, String glyph) {
+        GlyphButton b = new GlyphButton(glyph, label, MUTED);
+        b.setContentDescription(label);
+        return b;
+    }
+
+    private void changeIcon(Button b, String glyph, int color) {
+        if (b instanceof GlyphButton) {
+            GlyphButton g = (GlyphButton)b;
+            g.glyph = glyph;
+            g.tint = color;
+            g.invalidate();
+        }
+    }
+
+    private final class GlyphButton extends Button {
+        String glyph;
+        final String caption;
+        int tint;
+        final android.graphics.Paint pen = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        GlyphButton(String glyph, String caption, int tint) {
+            super(MainActivity.this);
+            this.glyph = glyph; this.caption = caption; this.tint = tint;
+            setText("");
+            setMinWidth(0); setMinimumWidth(0); setMinHeight(0); setMinimumHeight(0);
+            setPadding(0,0,0,0); setStateListAnimator(null); setElevation(0);
+            setBackground(round(Color.TRANSPARENT, 20));
+        }
+        void line(android.graphics.Canvas c, float x1, float y1, float x2, float y2) {
+            c.drawLine(x1,y1,x2,y2,pen);
+        }
+        void path(android.graphics.Canvas c, float... coords) {
+            android.graphics.Path p = new android.graphics.Path();
+            p.moveTo(coords[0],coords[1]);
+            for(int i=2;i<coords.length;i+=2) p.lineTo(coords[i],coords[i+1]);
+            c.drawPath(p,pen);
+        }
+        @Override protected void onDraw(android.graphics.Canvas c) {
+            super.onDraw(c);
+            int color = isEnabled() ? tint : 0xff656565;
+            pen.setColor(color); pen.setStyle(android.graphics.Paint.Style.STROKE);
+            pen.setStrokeWidth(1.9f); pen.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+            pen.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+            float size = dp(caption.isEmpty() ? (getWidth() >= dp(60) ? 30 : 24) : 22);
+            float centerY = caption.isEmpty() ? getHeight()/2f : dp(17);
+            c.save(); c.translate((getWidth()-size)/2f,centerY-size/2f); c.scale(size/24f,size/24f);
+            switch(glyph) {
+                case "play":
+                    pen.setStyle(android.graphics.Paint.Style.FILL); path(c,8,4,21,12,8,20,8,4); break;
+                case "pause":
+                    pen.setStyle(android.graphics.Paint.Style.FILL);
+                    c.drawRoundRect(6,4,10,20,1,1,pen); c.drawRoundRect(14,4,18,20,1,1,pen); break;
+                case "next":
+                    pen.setStyle(android.graphics.Paint.Style.FILL); path(c,5,5,17,12,5,19,5,5);
+                    c.drawRoundRect(18,5,20,19,1,1,pen); break;
+                case "prev":
+                    pen.setStyle(android.graphics.Paint.Style.FILL); path(c,19,5,7,12,19,19,19,5);
+                    c.drawRoundRect(4,5,6,19,1,1,pen); break;
+                case "shuffle":
+                    path(c,3,6,6,6,17,18,21,18); path(c,17,14,21,18,17,22);
+                    path(c,3,18,6,18,17,6,21,6); path(c,17,2,21,6,17,10); break;
+                case "repeat": case "repeat1":
+                    path(c,3,11,3,6,19,6); path(c,16,3,19,6,16,9);
+                    path(c,21,13,21,18,5,18); path(c,8,15,5,18,8,21);
+                    if ("repeat1".equals(glyph)) {
+                        pen.setStyle(android.graphics.Paint.Style.FILL); pen.setTextSize(8); pen.setTextAlign(android.graphics.Paint.Align.CENTER);
+                        c.drawText("1",12,15,pen);
+                    } break;
+                case "search":
+                    c.drawCircle(10,10,6,pen); line(c,15,15,21,21); break;
+                case "down": path(c,5,9,12,16,19,9); break;
+                case "more":
+                    pen.setStyle(android.graphics.Paint.Style.FILL); c.drawCircle(12,5,1.7f,pen);c.drawCircle(12,12,1.7f,pen);c.drawCircle(12,19,1.7f,pen);break;
+                case "video":
+                    c.drawRoundRect(3,5,21,19,3,3,pen);pen.setStyle(android.graphics.Paint.Style.FILL);path(c,10,8,16,12,10,16,10,8);break;
+                case "music":
+                    path(c,9,18,9,5,20,3,20,15);pen.setStyle(android.graphics.Paint.Style.FILL);c.drawOval(3,15,10,21,pen);c.drawOval(14,12,21,18,pen);break;
+                case "library":
+                    line(c,4,4,4,20);line(c,9,4,9,20);path(c,14,5,19,4,22,19,17,20,14,5);break;
+                case "history":
+                    c.drawArc(4,4,21,21,-135,305,false,pen);path(c,3,3,3,10,10,10);path(c,12,8,12,13,16,15);break;
+            }
+            c.restore();
+            if (!caption.isEmpty()) {
+                pen.setColor(color); pen.setStyle(android.graphics.Paint.Style.FILL);
+                pen.setTextSize(dp(11)); pen.setTextAlign(android.graphics.Paint.Align.CENTER);
+                pen.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+                c.drawText(caption,getWidth()/2f,dp(44),pen);
+            }
+        }
+    }
+
     private Button button(String label, int color) {
         Button b = new Button(this);
         b.setText(label);
         boolean accented = color == RED || color == 0xff416047;
         b.setTextColor(accented ? BG : INK);
-        b.setTextSize(12);
+        b.setTextSize(13);
         b.setAllCaps(false);
         b.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         b.setMinWidth(0);
         b.setMinimumWidth(0);
+        b.setMinHeight(0);
+        b.setMinimumHeight(0);
         b.setStateListAnimator(null);
         b.setElevation(0f);
-        b.setPadding(dp(3), 0, dp(3), 0);
+        b.setPadding(dp(8), 0, dp(8), 0);
+        b.setSingleLine(true);
+        b.setEllipsize(android.text.TextUtils.TruncateAt.END);
         b.setBackground(classicButton(accented));
         b.setTextColor(new ColorStateList(
                 new int[][]{new int[]{-android.R.attr.state_enabled}, new int[]{}},
