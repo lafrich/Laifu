@@ -86,6 +86,10 @@ public final class PlaybackService extends MediaSessionService {
             @Override public void onRepeatModeChanged(int mode) {
                 modes.edit().putInt("repeat", mode).apply();
             }
+            @Override public void onPlayerError(androidx.media3.common.PlaybackException error) {
+                OfflineAudio.lastError = "Playback failed: " + error.getErrorCodeName();
+                Log.e("YouTubeScreenOff", "Player error", error);
+            }
             @Override public void onIsPlayingChanged(boolean playing) {
                 if (playing) markCurrentAsPlayed();
                 else persistCurrentPosition();
@@ -151,7 +155,7 @@ public final class PlaybackService extends MediaSessionService {
                                 Toast.makeText(this, completed + " tracks saved offline" + (failures > 0 ? ", " + failures + " failed" : ""), Toast.LENGTH_LONG).show();
                         });
                     } catch (Exception error) {
-                        OfflineAudio.lastError = "Playlist could not be loaded";
+                        OfflineAudio.lastError = "Playlist failed: " + shortError(error);
                         main.post(() -> {
                             if (generation.get() == requestId)
                                 Toast.makeText(this, "Gagal membuka album/playlist: " + error.getMessage(), Toast.LENGTH_LONG).show();
@@ -178,16 +182,19 @@ public final class PlaybackService extends MediaSessionService {
     private boolean resolveAndApply(String link, int requestId, boolean playNow, long resumeMs) {
         if (generation.get() != requestId) return false;
         try {
+            OfflineAudio.lastError = "";
             OfflineAudio.Entry local = OfflineAudio.find(this, link);
             if (local == null && (link.startsWith("local:") || !OfflineAudio.connected(this)))
                 throw new java.io.IOException("Track not saved offline");
             if (local == null) {
-                OfflineAudio.saving = "Saving audio offline…";
+                OfflineAudio.saving = "Preparing audio…";
+                OfflineAudio.percent = -1;
                 OfflineAudio.lastError = "";
                 try {
                     local = OfflineAudio.downloadAuthorized(this, link);
                 } finally {
                     OfflineAudio.saving = "";
+                    OfflineAudio.percent = -1;
                 }
             }
             // Local-first: never queue a temporary streaming URL.
@@ -232,11 +239,11 @@ public final class PlaybackService extends MediaSessionService {
             });
             return true;
         } catch (Exception error) {
-            OfflineAudio.lastError = "Audio not saved • check connection or storage";
+            OfflineAudio.lastError = "Not saved: " + shortError(error);
             Log.e("YouTubeScreenOff", "Cannot save/play audio: " + link, error);
             main.post(() -> {
                 if (generation.get() != requestId) return;
-                String details = error.getMessage();
+                String details = shortError(error);
                 if (details == null || details.trim().isEmpty()) details = "Tidak ada detail tambahan";
                 if (details.length() > 120) details = details.substring(0, 120) + "…";
                 Toast.makeText(this, "Gagal memuat lagu: "
@@ -247,11 +254,22 @@ public final class PlaybackService extends MediaSessionService {
         }
     }
 
+    private static String shortError(Exception error) {
+        String detail = error.getMessage();
+        if (detail == null || detail.trim().isEmpty()) detail = error.getClass().getSimpleName();
+        // Never display signed URLs or their query parameters.
+        detail = detail.replaceAll("https?://[^\\s]+", "[audio source]");
+        return detail.length() > 140 ? detail.substring(0,140) + "…" : detail;
+    }
+
     @Override public void onDestroy() {
         generation.incrementAndGet();
         main.removeCallbacks(progressSaver);
         persistCurrentPosition();
         worker.shutdownNow();
+        OfflineAudio.saving = "";
+        OfflineAudio.batch = "";
+        OfflineAudio.percent = -1;
         if (mediaSession != null) {
             mediaSession.release();
             mediaSession = null;
