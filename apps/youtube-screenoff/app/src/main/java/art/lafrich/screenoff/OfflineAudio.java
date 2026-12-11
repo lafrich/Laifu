@@ -14,6 +14,9 @@ import java.security.MessageDigest;
 public final class OfflineAudio {
     public static final java.util.concurrent.atomic.AtomicLong REVISION = new java.util.concurrent.atomic.AtomicLong();
     public static volatile String saving = "";
+    public static volatile int percent = -1;
+    public static volatile String lastSavedTitle = "";
+    public static volatile long lastSavedAt = 0;
     public static volatile String batch = "";
     public static volatile String lastError = "";
     private static final long MAX_BYTES = 150L * 1024 * 1024;
@@ -49,7 +52,7 @@ public final class OfflineAudio {
             JSONObject j = new JSONObject(out.toString("UTF-8"));
             String id = j.getString("id");
             File a = audio(c, id);
-            if (!a.isFile() || a.length() == 0) return null;
+            if (!a.isFile() || a.length() == 0 || (j.has("bytes") && j.optLong("bytes") != a.length())) return null;
             return new Entry(id, j.getString("title"), j.optString("artist", "Offline"), a);
         } catch (Exception e) { return null; }
     }
@@ -83,30 +86,50 @@ public final class OfflineAudio {
                     out.write(buffer,0,n);
                     if (!id.startsWith("local:") && expectedBytes > 0) {
                         int percent = (int)Math.min(99, 100L * total / expectedBytes);
-                        if (percent != lastPercent) { saving = "Saving audio offline " + percent + "%"; lastPercent = percent; }
+                        if (percent != lastPercent) { OfflineAudio.percent = percent; saving = "Saving audio offline " + percent + "%"; lastPercent = percent; }
                     }
                 }
                 out.getFD().sync();
             }
             if (total == 0 || (expectedBytes >= 0 && total != expectedBytes)) throw new IOException("Incomplete audio");
+            if (!id.startsWith("local:")) { saving = "Checking saved audio…"; percent = 99; }
+            // MediaExtractor checks for an actual audio track. Some WebM audio files
+            // have no HAS_AUDIO metadata tag despite having a valid audio stream.
+            android.media.MediaExtractor extractor = new android.media.MediaExtractor();
+            boolean hasAudio = false;
+            try {
+                extractor.setDataSource(temp.getAbsolutePath());
+                for (int i = 0; i < extractor.getTrackCount(); i++) {
+                    String mime = extractor.getTrackFormat(i).getString(android.media.MediaFormat.KEY_MIME);
+                    if (mime != null && mime.startsWith("audio/")) {
+                        extractor.selectTrack(i);
+                        hasAudio = extractor.getSampleTrackIndex() >= 0;
+                        if (hasAudio) break;
+                        extractor.unselectTrack(i);
+                    }
+                }
+            } finally { extractor.release(); }
+            if (!hasAudio) throw new IOException("Saved file does not contain playable audio");
             MediaMetadataRetriever mm = new MediaMetadataRetriever();
             try {
                 mm.setDataSource(temp.getAbsolutePath());
-                if (!"yes".equalsIgnoreCase(mm.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO)))
-                    throw new IOException("Not a complete playable audio file");
                 String name = mm.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE);
                 String by = mm.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST);
                 if (id.startsWith("local:") && name != null && !name.trim().isEmpty()) title = name;
                 if (by != null && !by.trim().isEmpty()) artist = by;
+            } catch (RuntimeException ignored) {
+                // Metadata is optional after checking the real audio track.
             } finally { mm.release(); }
             JSONObject j = new JSONObject();
-            j.put("id",id); j.put("title",title); j.put("artist",artist);
+            j.put("id",id); j.put("title",title); j.put("artist",artist); j.put("bytes",total);
             try (FileOutputStream out = new FileOutputStream(mt)) {
                 out.write(j.toString().getBytes("UTF-8"));
                 out.getFD().sync();
             }
             if (!temp.renameTo(target)) throw new IOException("Cannot store audio");
             if (!mt.renameTo(meta(c,id))) { target.delete(); throw new IOException("Cannot index audio"); }
+            lastSavedTitle = title;
+            lastSavedAt = android.os.SystemClock.elapsedRealtime();
             REVISION.incrementAndGet();
             return new Entry(id,title,artist,target);
         } finally { temp.delete(); mt.delete(); }
@@ -126,12 +149,15 @@ public final class OfflineAudio {
         Entry existing = find(c,id);
         if (existing != null) return existing;
         if (id.startsWith("local:")) throw new IOException("Local file missing");
+        saving = "Finding audio…"; percent = -1;
         YouTubeResolver.Result r = YouTubeResolver.resolve(id);
+        saving = "Connecting to audio…";
         okhttp3.Request req = new okhttp3.Request.Builder().url(r.audioUrl).build();
         try (okhttp3.Response response = HTTP.newCall(req).execute()) {
-            if (response.code() != 200 || response.body() == null) throw new IOException("Audio unavailable: "+response.code());
+            if (response.code() != 200 || response.body() == null) throw new IOException("Audio source returned HTTP "+response.code()+"; no offline copy saved");
             okhttp3.ResponseBody body = response.body();
             if (body.contentLength() > MAX_BYTES) throw new IOException("Track exceeds 150 MB");
+            saving = "Saving audio offline…"; percent = body.contentLength() > 0 ? 0 : -1;
             try (InputStream in = body.byteStream()) {
                 return save(c,id,r.title,"YouTube / Music",in,body.contentLength());
             }
