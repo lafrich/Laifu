@@ -1,6 +1,8 @@
 pluginManagement {
     repositories {
         google()
+        // Google-hosted Maven Central mirror: avoid Central HTTP 429 on CI.
+        maven { url = uri(System.getenv("MAVEN_CENTRAL_MIRROR") ?: "https://maven-central.storage-download.googleapis.com/maven2/") }
         mavenCentral()
         gradlePluginPortal()
     }
@@ -9,8 +11,14 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         google()
+        exclusiveContent {
+            forRepository {
+                maven { url = uri("https://jitpack.io") }
+            }
+            filter { includeGroupByRegex("com[.]github[.]teamnewpipe([.].*)?") }
+        }
+        maven { url = uri(System.getenv("MAVEN_CENTRAL_MIRROR") ?: "https://maven-central.storage-download.googleapis.com/maven2/") }
         mavenCentral()
-        maven { url = uri("https://jitpack.io") }
     }
 }
 rootProject.name = "YouTubeScreenOff"
