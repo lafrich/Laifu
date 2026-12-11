@@ -480,7 +480,7 @@ public final class MainActivity extends Activity {
             String url = tracks.optString(i);
             if ((isYouTubeVideo(url) || OfflineAudio.find(this, url) != null) && (OfflineAudio.connected(this) || OfflineAudio.find(this, url) != null)) urls.add(url);
         }
-        if (urls.isEmpty()) { toast("No playable tracks. Save audio offline before going offline."); return; }
+        if (urls.isEmpty()) { toast("No playable tracks. Connect once to save this playlist."); return; }
         pauseWebAudio(activeBrowser());
         Intent intent = new Intent(this, PlaybackService.class);
         intent.setAction(append ? PlaybackService.ACTION_QUEUE_LIST : PlaybackService.ACTION_PLAY_LIST);
@@ -839,7 +839,7 @@ public final class MainActivity extends Activity {
 
     private void updateLibraryStatus() {
         if (offlineStatus == null) return;
-        String saving = OfflineAudio.saving;
+        String saving = !OfflineAudio.batch.isEmpty() ? OfflineAudio.batch + (OfflineAudio.saving.isEmpty() ? "" : " • " + OfflineAudio.saving) : OfflineAudio.saving;
         String error = OfflineAudio.lastError;
         if (!saving.isEmpty()) {
             offlineStatus.setText(saving);
@@ -855,7 +855,7 @@ public final class MainActivity extends Activity {
 
     private void refreshOfflineIndicators() {
         long rev = OfflineAudio.REVISION.get();
-        String status = OfflineAudio.saving + "|" + OfflineAudio.lastError;
+        String status = OfflineAudio.batch + "|" + OfflineAudio.saving + "|" + OfflineAudio.lastError;
         if (rev != offlineRevision || !status.equals(previousSaveStatus)) {
             boolean changed = rev != offlineRevision;
             offlineRevision = rev;
@@ -867,7 +867,8 @@ public final class MainActivity extends Activity {
         }
         MediaItem item = controller == null ? null : controller.getCurrentMediaItem();
         boolean saved = item != null && OfflineAudio.find(this, item.mediaId) != null;
-        String message = !OfflineAudio.saving.isEmpty() ? (saved ? "✓ Offline  •  Saving next track…" : "Saving audio offline…")
+        String ongoing = !OfflineAudio.batch.isEmpty() ? OfflineAudio.batch : OfflineAudio.saving;
+        String message = !ongoing.isEmpty() ? (saved ? "✓ Offline  •  " + ongoing : ongoing)
                 : saved ? "✓ Available offline" : item != null ? "Not saved offline"
                 : !OfflineAudio.lastError.isEmpty() ? OfflineAudio.lastError : "Auto-save on";
         int color = saved ? RED : MUTED;
@@ -921,7 +922,7 @@ public final class MainActivity extends Activity {
 
     private void showOfflineTracks() {
         java.util.List<OfflineAudio.Entry> entries = OfflineAudio.list(this);
-        if (entries.isEmpty()) { toast("Save authorized audio or import files first."); return; }
+        if (entries.isEmpty()) { toast("Play authorized audio or import files first."); return; }
         String[] titles = new String[entries.size()+1];
         titles[0] = "▶ Play all offline (" + entries.size() + ")";
         for (int i = 0; i < entries.size(); i++) titles[i+1] = entries.get(i).title;
@@ -941,9 +942,13 @@ public final class MainActivity extends Activity {
                                         new android.app.AlertDialog.Builder(this).setTitle("Remove offline copy?")
                                             .setNegativeButton("Cancel",null)
                                             .setPositiveButton("Remove",(dd,ww) -> {
-                                                OfflineAudio.remove(this,entry.id);
-                                                refreshLibrary();
-                                                refreshPlayer();
+                                                if (controller != null) for (int i = 0; i < controller.getMediaItemCount(); i++) {
+                                                    if (entry.id.equals(controller.getMediaItemAt(i).mediaId)) { toast("Clear the current queue before removing this audio."); return; }
+                                                }
+                                                offlineWorker.execute(() -> {
+                                                    OfflineAudio.remove(this,entry.id);
+                                                    runOnUiThread(() -> { if (!destroyed) { refreshLibrary(); refreshPlayer(); } });
+                                                });
                                             }).show();
                                     }
                                 }).show();
@@ -1331,7 +1336,7 @@ public final class MainActivity extends Activity {
         intent.putExtra(PlaybackService.EXTRA_URL, url);
         startService(intent);
         switchTo(PLAYER_TAB);
-        toast("Loading album tracks in order…");
+        toast("Saving album tracks offline in order…");
     }
 
     private android.content.SharedPreferences playlistPrefs() {
