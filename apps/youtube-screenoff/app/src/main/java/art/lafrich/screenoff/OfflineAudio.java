@@ -12,6 +12,9 @@ import java.security.MessageDigest;
 
 /** Private, persistent offline audio storage. Only complete validated audio files are indexed. */
 public final class OfflineAudio {
+    public static final java.util.concurrent.atomic.AtomicLong REVISION = new java.util.concurrent.atomic.AtomicLong();
+    public static volatile String saving = "";
+    public static volatile String lastError = "";
     private static final long MAX_BYTES = 150L * 1024 * 1024;
     private static final okhttp3.OkHttpClient HTTP = new okhttp3.OkHttpClient.Builder()
             .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
@@ -62,9 +65,9 @@ public final class OfflineAudio {
         return entries;
     }
     public static synchronized void remove(Context c, String id) {
-        meta(c,id).delete(); audio(c,id).delete();
+        meta(c,id).delete(); audio(c,id).delete(); REVISION.incrementAndGet();
     }
-    private static Entry save(Context c, String id, String title, String artist, InputStream in) throws Exception {
+    private static Entry save(Context c, String id, String title, String artist, InputStream in, long expectedBytes) throws Exception {
         File target = audio(c,id), temp = new File(dir(c), key(id)+".part");
         File mt = new File(dir(c), key(id)+".meta-part");
         try {
@@ -79,7 +82,7 @@ public final class OfflineAudio {
                 }
                 out.getFD().sync();
             }
-            if (total == 0) throw new IOException("Empty audio");
+            if (total == 0 || (expectedBytes >= 0 && total != expectedBytes)) throw new IOException("Incomplete audio");
             MediaMetadataRetriever mm = new MediaMetadataRetriever();
             try {
                 mm.setDataSource(temp.getAbsolutePath());
@@ -98,6 +101,7 @@ public final class OfflineAudio {
             }
             if (!temp.renameTo(target)) throw new IOException("Cannot store audio");
             if (!mt.renameTo(meta(c,id))) { target.delete(); throw new IOException("Cannot index audio"); }
+            REVISION.incrementAndGet();
             return new Entry(id,title,artist,target);
         } finally { temp.delete(); mt.delete(); }
     }
@@ -109,7 +113,7 @@ public final class OfflineAudio {
         if (name == null) name = "Local audio";
         try (InputStream in = c.getContentResolver().openInputStream(uri)) {
             if (in == null) throw new IOException("Cannot open file");
-            return save(c, "local:"+UUID.randomUUID(), name, "Local audio", in);
+            return save(c, "local:"+UUID.randomUUID(), name, "Local audio", in, -1);
         }
     }
     public static synchronized Entry downloadAuthorized(Context c, String id) throws Exception {
@@ -119,11 +123,11 @@ public final class OfflineAudio {
         YouTubeResolver.Result r = YouTubeResolver.resolve(id);
         okhttp3.Request req = new okhttp3.Request.Builder().url(r.audioUrl).build();
         try (okhttp3.Response response = HTTP.newCall(req).execute()) {
-            if (!response.isSuccessful() || response.body() == null) throw new IOException("Audio unavailable: "+response.code());
+            if (response.code() != 200 || response.body() == null) throw new IOException("Audio unavailable: "+response.code());
             okhttp3.ResponseBody body = response.body();
             if (body.contentLength() > MAX_BYTES) throw new IOException("Track exceeds 150 MB");
             try (InputStream in = body.byteStream()) {
-                return save(c,id,r.title,"YouTube / Music",in);
+                return save(c,id,r.title,"YouTube / Music",in,body.contentLength());
             }
         }
     }
