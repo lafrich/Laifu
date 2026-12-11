@@ -98,6 +98,11 @@ public final class MainActivity extends Activity {
     private FrameLayout browserHolder;
     private ScrollView detailPage;
     private ScrollView libraryPage;
+    private static final int IMPORT_AUDIO = 911;
+    private final java.util.concurrent.ExecutorService offlineWorker = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private boolean offlineBusy;
+    private TextView offlineStatus;
+    private Button offlineTrackButton;
     private LinearLayout libraryList, fullControls, fullTimeline, queueRows, compactHead;
     private Button libraryTab, compactPlay, compactNext, shuffleBtn, repeatBtn;
     private android.widget.ImageView artwork, miniArtwork;
@@ -278,7 +283,16 @@ public final class MainActivity extends Activity {
         TextView eyebrow = label("NOW PLAYING", 13, MUTED, true);
         eyebrow.setGravity(Gravity.CENTER);
         playerHeading.addView(eyebrow, new LinearLayout.LayoutParams(0, dp(44), 1));
-        playerHeading.addView(new View(this), new LinearLayout.LayoutParams(dp(48), dp(44)));
+        offlineTrackButton = button("↓", PAPER);
+        offlineTrackButton.setTextSize(22);
+        offlineTrackButton.setContentDescription("Save current track offline");
+        offlineTrackButton.setOnClickListener(v -> {
+            if (controller == null || controller.getCurrentMediaItem() == null) { toast("No track playing"); return; }
+            java.util.ArrayList<String> ids = new java.util.ArrayList<>();
+            ids.add(controller.getCurrentMediaItem().mediaId);
+            confirmOfflineSave(ids);
+        });
+        playerHeading.addView(offlineTrackButton, new LinearLayout.LayoutParams(dp(48), dp(44)));
         detail.addView(playerHeading);
         artwork = new android.widget.ImageView(this);
         artwork.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
@@ -347,6 +361,14 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams savedRowParams = new LinearLayout.LayoutParams(-1, -2);
         savedRowParams.topMargin = dp(10);
         detail.addView(savedRow, savedRowParams);
+        Button offlineQueue = button("↓ Save queue offline", PAPER);
+        offlineQueue.setOnClickListener(v -> {
+            java.util.ArrayList<String> ids = new java.util.ArrayList<>();
+            if (controller != null) for (int i = 0; i < controller.getMediaItemCount(); i++)
+                ids.add(controller.getMediaItemAt(i).mediaId);
+            confirmOfflineSave(ids);
+        });
+        detail.addView(offlineQueue, new LinearLayout.LayoutParams(-1, dp(44)));
         savePlaylist.setOnClickListener(v -> saveCurrentPlaylist());
         savedPlaylists.setOnClickListener(v -> switchTo(LIBRARY_TAB));
 
@@ -373,6 +395,23 @@ public final class MainActivity extends Activity {
         header.addView(add, new LinearLayout.LayoutParams(dp(110), dp(44)));
         add.setOnClickListener(v -> saveCurrentPlaylist());
         outer.addView(header);
+        LinearLayout offlineActions = new LinearLayout(this);
+        Button offline = button("↓ Offline tracks", RED);
+        Button importLocal = button("+ Import audio", PAPER);
+        offlineActions.addView(offline, new LinearLayout.LayoutParams(0, dp(46), 1));
+        offlineActions.addView(importLocal, new LinearLayout.LayoutParams(0, dp(46), 1));
+        offline.setOnClickListener(v -> showOfflineTracks());
+        importLocal.setOnClickListener(v -> {
+            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            pick.addCategory(Intent.CATEGORY_OPENABLE);
+            pick.setType("audio/*");
+            pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            startActivityForResult(pick, IMPORT_AUDIO);
+        });
+        outer.addView(offlineActions);
+        offlineStatus = label("", 12, MUTED, false);
+        offlineStatus.setPadding(dp(4), dp(8), dp(4), dp(8));
+        outer.addView(offlineStatus);
         TextView subtitle = label("PLAYLISTS  •  SAVED ON THIS DEVICE", 11, MUTED, true);
         subtitle.setPadding(0, dp(12), 0, dp(12));
         outer.addView(subtitle);
@@ -386,6 +425,7 @@ public final class MainActivity extends Activity {
     private void refreshLibrary() {
         if (libraryList == null) return;
         libraryList.removeAllViews();
+        if (!offlineBusy && offlineStatus != null) offlineStatus.setText(OfflineAudio.list(this).size() + " offline tracks saved on this device");
         JSONArray lists = readSavedPlaylists();
         if (lists.length() == 0) {
             TextView empty = label("Your playlists live here.\nAdd songs or an album, then save your queue.", 15, MUTED, false);
@@ -432,9 +472,9 @@ public final class MainActivity extends Activity {
         java.util.ArrayList<String> urls = new java.util.ArrayList<>();
         if (tracks != null) for (int i = 0; i < tracks.length(); i++) {
             String url = tracks.optString(i);
-            if (isYouTubeVideo(url)) urls.add(url);
+            if ((isYouTubeVideo(url) || OfflineAudio.find(this, url) != null) && (OfflineAudio.connected(this) || OfflineAudio.find(this, url) != null)) urls.add(url);
         }
-        if (urls.isEmpty()) { toast("Playlist kosong."); return; }
+        if (urls.isEmpty()) { toast("No playable tracks. Save audio offline before going offline."); return; }
         pauseWebAudio(activeBrowser());
         Intent intent = new Intent(this, PlaybackService.class);
         intent.setAction(append ? PlaybackService.ACTION_QUEUE_LIST : PlaybackService.ACTION_PLAY_LIST);
@@ -728,6 +768,12 @@ public final class MainActivity extends Activity {
             artistLabel.setText(artist == null ? "YouTube / Music" : artist);
         }
         refreshArtwork(item);
+        if (offlineTrackButton != null) {
+            boolean available = item != null && OfflineAudio.find(this, item.mediaId) != null;
+            offlineTrackButton.setText(available ? "✓" : "↓");
+            offlineTrackButton.setTextColor(available ? RED : INK);
+            offlineTrackButton.setEnabled(item != null);
+        }
         if (compactPlay != null) {
             compactPlay.setText(controller != null && controller.getPlayWhenReady() && controller.getPlaybackState() != Player.STATE_ENDED ? "Ⅱ" : "▶");
             compactPlay.setEnabled(hasItem);
@@ -775,6 +821,107 @@ public final class MainActivity extends Activity {
         refreshProgress();
     }
 
+    private void confirmOfflineSave(java.util.ArrayList<String> ids) {
+        ids.removeIf(id -> OfflineAudio.find(this,id) != null || !isYouTubeVideo(id));
+        if (ids.isEmpty()) { toast("No new online tracks to save."); return; }
+        if (offlineBusy) { toast("An offline import is already running."); return; }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Save " + ids.size() + " track(s) offline")
+                .setMessage("Only save audio you own or have permission to download. Keep the app open and online until finished. Saved audio is stored privately on this device.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Save authorized audio", (d,w) -> {
+                    offlineBusy = true;
+                    offlineWorker.execute(() -> {
+                        int done = 0, failures = 0;
+                        for (String id : ids) {
+                            if (Thread.currentThread().isInterrupted()) break;
+                            try { OfflineAudio.downloadAuthorized(this, id); done++; }
+                            catch (Exception e) { failures++; }
+                            final int a = done, b = failures;
+                            runOnUiThread(() -> { if (!destroyed) {
+                                if (offlineStatus != null) offlineStatus.setText("Saving offline: " + (a+b) + "/" + ids.size());
+                                refreshPlayer();
+                            } });
+                        }
+                        finishOffline(done, failures);
+                    });
+                }).show();
+    }
+
+    private void finishOffline(int done, int failures) {
+        runOnUiThread(() -> {
+            offlineBusy = false;
+            if (destroyed) return;
+            refreshLibrary();
+            refreshPlayer();
+            toast(done + " audio saved offline" + (failures > 0 ? ", " + failures + " failed" : ""));
+        });
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != IMPORT_AUDIO || result != RESULT_OK || data == null) return;
+        if (offlineBusy) { toast("An offline import is already running."); return; }
+        java.util.ArrayList<Uri> files = new java.util.ArrayList<>();
+        if (data.getClipData() != null) {
+            for (int i = 0; i < data.getClipData().getItemCount(); i++)
+                files.add(data.getClipData().getItemAt(i).getUri());
+        } else if (data.getData() != null) files.add(data.getData());
+        if (files.isEmpty()) return;
+        offlineBusy = true;
+        offlineWorker.execute(() -> {
+            int done = 0, failures = 0;
+            for (Uri uri : files) {
+                if (Thread.currentThread().isInterrupted()) break;
+                try { OfflineAudio.importFile(this,uri); done++; }
+                catch (Exception e) { failures++; }
+            }
+            finishOffline(done, failures);
+        });
+    }
+
+    private void playOffline(java.util.ArrayList<String> ids, boolean append) {
+        if (ids.isEmpty()) { toast("No offline tracks"); return; }
+        pauseWebAudio(activeBrowser());
+        Intent intent = new Intent(this, PlaybackService.class);
+        intent.setAction(append ? PlaybackService.ACTION_QUEUE_LIST : PlaybackService.ACTION_PLAY_LIST);
+        intent.putStringArrayListExtra(PlaybackService.EXTRA_URLS, ids);
+        startService(intent);
+        if (!append) switchTo(PLAYER_TAB);
+    }
+
+    private void showOfflineTracks() {
+        java.util.List<OfflineAudio.Entry> entries = OfflineAudio.list(this);
+        if (entries.isEmpty()) { toast("Save authorized audio or import files first."); return; }
+        String[] titles = new String[entries.size()+1];
+        titles[0] = "▶ Play all offline (" + entries.size() + ")";
+        for (int i = 0; i < entries.size(); i++) titles[i+1] = entries.get(i).title;
+        new android.app.AlertDialog.Builder(this).setTitle("Offline tracks")
+                .setItems(titles, (d,w) -> {
+                    java.util.ArrayList<String> ids = new java.util.ArrayList<>();
+                    if (w == 0) {
+                        for (OfflineAudio.Entry e : entries) ids.add(e.id);
+                        playOffline(ids,false);
+                    } else {
+                        OfflineAudio.Entry entry = entries.get(w-1);
+                        ids.add(entry.id);
+                        new android.app.AlertDialog.Builder(this).setTitle(entry.title)
+                                .setItems(new String[]{"Play","Add to queue","Remove offline copy"}, (dialog, which) -> {
+                                    if (which < 2) playOffline(ids,which == 1);
+                                    else {
+                                        new android.app.AlertDialog.Builder(this).setTitle("Remove offline copy?")
+                                            .setNegativeButton("Cancel",null)
+                                            .setPositiveButton("Remove",(dd,ww) -> {
+                                                OfflineAudio.remove(this,entry.id);
+                                                refreshLibrary();
+                                                refreshPlayer();
+                                            }).show();
+                                    }
+                                }).show();
+                    }
+                }).setNegativeButton("Close",null).show();
+    }
+
     private void refreshQueueRows(boolean hasItem, int count, int index) {
         if (queueRows == null) return;
         StringBuilder signature = new StringBuilder().append(index).append(':').append(count);
@@ -817,7 +964,7 @@ public final class MainActivity extends Activity {
             if (id == null && !uri.getPathSegments().isEmpty())
                 id = uri.getLastPathSegment();
         } catch (Exception ignored) { }
-        if (id == null || !id.matches("[A-Za-z0-9_-]{11}")) return;
+        if (!OfflineAudio.connected(this) || id == null || !id.matches("[A-Za-z0-9_-]{11}")) return;
         final String url = "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg";
         artworkWorker.execute(() -> {
             try {
@@ -1167,7 +1314,7 @@ public final class MainActivity extends Activity {
         JSONArray tracks = new JSONArray();
         for (int i = 0; i < controller.getMediaItemCount(); i++) {
             MediaItem item = controller.getMediaItemAt(i);
-            if (isYouTubeVideo(item.mediaId)) tracks.put(item.mediaId);
+            if (isYouTubeVideo(item.mediaId) || OfflineAudio.find(this, item.mediaId) != null) tracks.put(item.mediaId);
         }
         if (tracks.length() == 0) { toast("Tidak ada track untuk disimpan."); return; }
         EditText input = new EditText(this);
@@ -1353,6 +1500,7 @@ public final class MainActivity extends Activity {
     @Override protected void onDestroy() {
         destroyed = true;
         artworkWorker.shutdownNow();
+        offlineWorker.shutdownNow();
         tickerRunning = false;
         uiHandler.removeCallbacks(ticker);
         if (controller != null) controller.removeListener(listener);
