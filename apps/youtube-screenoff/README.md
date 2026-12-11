@@ -1,4 +1,4 @@
-# Free Youtube v0.8.0 — Music Edition
+# Free Youtube v0.9.0 — Music Edition
 
 Android app by Lafrich, inside apps/youtube-screenoff.
 - Dark native player UI, Music and Video browsers, Library and History bottom navigation.
@@ -11,4 +11,4 @@ Android app by Lafrich, inside apps/youtube-screenoff.
 Android 8+, application ID art.lafrich.screenoff. Existing saved playlists and history use the same preferences.
 Build using GitHub Actions → YouTube Screen Off APK; artifact youtube-screenoff-debug-apk.
 Debug APK signing may differ between builds; an uninstall can delete local data.
-Playback requires internet. Public YouTube/YouTube Music extraction can fail after provider changes; private/protected content is unsupported. Embedded browser pages remain YouTube's own UI. This is an independent app, not Spotify.
+Online playback requires internet. Offline tracks can be imported from local audio files or saved from content the user owns or is permitted to download. Offline playback uses private validated local audio files and skips unsaved tracks when offline. Downloading requires a connection; keep the app open until completion. No DRM or private content support. Public YouTube/YouTube Music extraction can fail after provider changes; private/protected content is unsupported. Embedded browser pages remain YouTube's own UI. This is an independent app, not Spotify.
