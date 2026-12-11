@@ -14,6 +14,7 @@ import java.security.MessageDigest;
 public final class OfflineAudio {
     public static final java.util.concurrent.atomic.AtomicLong REVISION = new java.util.concurrent.atomic.AtomicLong();
     public static volatile String saving = "";
+    public static volatile String batch = "";
     public static volatile String lastError = "";
     private static final long MAX_BYTES = 150L * 1024 * 1024;
     private static final okhttp3.OkHttpClient HTTP = new okhttp3.OkHttpClient.Builder()
@@ -72,6 +73,7 @@ public final class OfflineAudio {
         File mt = new File(dir(c), key(id)+".meta-part");
         try {
             long total = 0;
+            int lastPercent = -1;
             try (FileOutputStream out = new FileOutputStream(temp)) {
                 byte[] buffer = new byte[65536]; int n;
                 while ((n = in.read(buffer)) != -1) {
@@ -79,6 +81,10 @@ public final class OfflineAudio {
                     total += n;
                     if (total > MAX_BYTES) throw new IOException("Track exceeds 150 MB");
                     out.write(buffer,0,n);
+                    if (!id.startsWith("local:") && expectedBytes > 0) {
+                        int percent = (int)Math.min(99, 100L * total / expectedBytes);
+                        if (percent != lastPercent) { saving = "Saving audio offline " + percent + "%"; lastPercent = percent; }
+                    }
                 }
                 out.getFD().sync();
             }
