@@ -167,17 +167,23 @@ public final class PlaybackService extends MediaSessionService {
     private boolean resolveAndApply(String link, int requestId, boolean playNow, long resumeMs) {
         if (generation.get() != requestId) return false;
         try {
-            YouTubeResolver.Result stream = YouTubeResolver.resolve(link);
+            OfflineAudio.Entry local = OfflineAudio.find(this, link);
+            if (local == null && (link.startsWith("local:") || !OfflineAudio.connected(this)))
+                throw new java.io.IOException("Track not saved offline");
+            YouTubeResolver.Result stream = local == null ? YouTubeResolver.resolve(link) : null;
+            String title = local == null ? stream.title : local.title;
+            String artist = local == null ? "YouTube / Music" : local.artist;
+            android.net.Uri source = local == null ? android.net.Uri.parse(stream.audioUrl) : android.net.Uri.fromFile(local.file);
             main.post(() -> {
                 if (generation.get() != requestId || player == null) return;
 
                 MediaMetadata metadata = new MediaMetadata.Builder()
-                        .setTitle(stream.title)
-                        .setArtist("YouTube / Music")
+                        .setTitle(title)
+                        .setArtist(artist)
                         .build();
                 MediaItem item = new MediaItem.Builder()
                         .setMediaId(link)
-                        .setUri(stream.audioUrl)
+                        .setUri(source)
                         .setMediaMetadata(metadata)
                         .build();
 
