@@ -134,13 +134,17 @@ public final class PlaybackService extends MediaSessionService {
                         java.util.ArrayList<String> urls = saved != null ? saved
                                 : YouTubeResolver.playlistUrls(album);
                         boolean first = replace;
+                        int savedCount = 0;
+                        int failedCount = 0;
                         for (String link : urls) {
                             if (generation.get() != requestId) return;
-                            if (resolveAndApply(link, requestId, first, 0L)) first = false;
+                            if (resolveAndApply(link, requestId, first, 0L)) { first = false; savedCount++; }
+                            else failedCount++;
                         }
+                        final int completed = savedCount, failures = failedCount;
                         main.post(() -> {
                             if (generation.get() == requestId)
-                                Toast.makeText(this, "Album/playlist selesai dimuat. Track yang tidak tersedia dilewati.", Toast.LENGTH_LONG).show();
+                                Toast.makeText(this, completed + " tracks saved offline" + (failures > 0 ? ", " + failures + " failed" : ""), Toast.LENGTH_LONG).show();
                         });
                     } catch (Exception error) {
                         main.post(() -> {
@@ -170,10 +174,19 @@ public final class PlaybackService extends MediaSessionService {
             OfflineAudio.Entry local = OfflineAudio.find(this, link);
             if (local == null && (link.startsWith("local:") || !OfflineAudio.connected(this)))
                 throw new java.io.IOException("Track not saved offline");
-            YouTubeResolver.Result stream = local == null ? YouTubeResolver.resolve(link) : null;
-            String title = local == null ? stream.title : local.title;
-            String artist = local == null ? "YouTube / Music" : local.artist;
-            android.net.Uri source = local == null ? android.net.Uri.parse(stream.audioUrl) : android.net.Uri.fromFile(local.file);
+            if (local == null) {
+                OfflineAudio.saving = "Saving audio offline…";
+                OfflineAudio.lastError = "";
+                try {
+                    local = OfflineAudio.downloadAuthorized(this, link);
+                } finally {
+                    OfflineAudio.saving = "";
+                }
+            }
+            // Local-first: never queue a temporary streaming URL.
+            String title = local.title;
+            String artist = local.artist;
+            android.net.Uri source = android.net.Uri.fromFile(local.file);
             main.post(() -> {
                 if (generation.get() != requestId || player == null) return;
 
@@ -212,7 +225,8 @@ public final class PlaybackService extends MediaSessionService {
             });
             return true;
         } catch (Exception error) {
-            Log.e("YouTubeScreenOff", "Cannot resolve stream: " + link, error);
+            OfflineAudio.lastError = "Audio not saved • check connection or storage";
+            Log.e("YouTubeScreenOff", "Cannot save/play audio: " + link, error);
             main.post(() -> {
                 if (generation.get() != requestId) return;
                 String details = error.getMessage();
