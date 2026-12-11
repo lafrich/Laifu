@@ -103,6 +103,9 @@ public final class MainActivity extends Activity {
     private boolean offlineBusy;
     private TextView offlineStatus;
     private TextView nowOffline, miniOffline, autoSaveNotice;
+    private TextView saveBannerText;
+    private LinearLayout saveBanner;
+    private android.widget.ProgressBar saveProgress;
     private LinearLayout detailControlsHost, miniWrapper, navBar, brandBar;
     private long offlineRevision = -1;
     private String previousSaveStatus = "";
@@ -135,6 +138,8 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        if (android.os.Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
         getWindow().getDecorView().setSystemUiVisibility(
@@ -144,6 +149,19 @@ public final class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BG);
         root.setPadding(dp(12), dp(8), dp(12), dp(4));
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            root.setOnApplyWindowInsetsListener((view, insets) -> {
+                android.graphics.Insets safe = insets.getInsets(
+                        android.view.WindowInsets.Type.systemBars() | android.view.WindowInsets.Type.displayCutout());
+                android.graphics.Insets keyboard = insets.getInsets(android.view.WindowInsets.Type.ime());
+                view.setPadding(dp(12) + safe.left, dp(6) + safe.top,
+                        dp(12) + safe.right, dp(8) + Math.max(safe.bottom, keyboard.bottom));
+                boolean ime = insets.isVisible(android.view.WindowInsets.Type.ime());
+                if (navBar != null) navBar.setVisibility(!ime && currentTab != PLAYER_TAB ? View.VISIBLE : View.GONE);
+                if (miniWrapper != null) miniWrapper.setVisibility(!ime && currentTab != PLAYER_TAB ? View.VISIBLE : View.GONE);
+                return insets;
+            });
+        }
 
         LinearLayout brandRow = new LinearLayout(this);
         brandBar = brandRow;
@@ -247,6 +265,24 @@ public final class MainActivity extends Activity {
         controlsParams.topMargin = dp(8);
         root.addView(playRow, controlsParams);
 
+        saveBanner = new LinearLayout(this);
+        saveBanner.setOrientation(LinearLayout.VERTICAL);
+        saveBanner.setPadding(dp(12),dp(8),dp(12),dp(8));
+        saveBanner.setBackground(round(PAPER, 10));
+        saveBannerText = label("",12,INK,true);
+        saveBannerText.setMaxLines(3);
+        saveBanner.addView(saveBannerText);
+        saveProgress = new android.widget.ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+        saveProgress.setMax(100);
+        saveProgress.setProgressTintList(ColorStateList.valueOf(RED));
+        saveProgress.setIndeterminateTintList(ColorStateList.valueOf(RED));
+        LinearLayout.LayoutParams saveParams = new LinearLayout.LayoutParams(-1,dp(5));
+        saveParams.topMargin = dp(6);
+        saveBanner.addView(saveProgress,saveParams);
+        LinearLayout.LayoutParams bannerParams = new LinearLayout.LayoutParams(-1,-2);
+        bannerParams.topMargin = dp(5);
+        root.addView(saveBanner,bannerParams);
+        saveBanner.setVisibility(View.GONE);
         root.addView(makeMiniPlayer());
 
         hint = new TextView(this);
@@ -259,6 +295,7 @@ public final class MainActivity extends Activity {
         root.addView(tabRow);
 
         setContentView(root);
+        root.requestApplyInsets();
         updateTabs();
         refreshPlayer();
         pages[YOUTUBE].loadUrl("https://m.youtube.com/");
@@ -296,7 +333,7 @@ public final class MainActivity extends Activity {
         artwork.setImageResource(R.drawable.classic_player_icon);
         artwork.setBackground(round(PAPER, 12));
         artwork.setClipToOutline(true);
-        int artSize = Math.min(dp(290), Math.max(dp(150), getResources().getDisplayMetrics().widthPixels - dp(64)));
+        int artSize = Math.min(dp(290), Math.min(Math.max(dp(120),getResources().getDisplayMetrics().widthPixels - dp(64)),Math.max(dp(120),getResources().getDisplayMetrics().heightPixels / 3)));
         LinearLayout.LayoutParams artParams = new LinearLayout.LayoutParams(artSize, artSize);
         artParams.gravity = Gravity.CENTER_HORIZONTAL;
         artParams.topMargin = dp(12);
@@ -853,9 +890,43 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void renderSaveBanner() {
+        if (saveBanner == null) return;
+        String busy = OfflineAudio.saving;
+        String batch = OfflineAudio.batch;
+        String error = OfflineAudio.lastError;
+        boolean active = !busy.isEmpty() || !batch.isEmpty();
+        boolean recent = OfflineAudio.lastSavedAt > 0
+                && android.os.SystemClock.elapsedRealtime() - OfflineAudio.lastSavedAt < 6000;
+        if (!active && error.isEmpty() && !recent) {
+            saveBanner.setVisibility(View.GONE);
+            return;
+        }
+        saveBanner.setVisibility(View.VISIBLE);
+        if (active) {
+            saveBannerText.setText(batch.isEmpty() ? busy : batch + (busy.isEmpty() ? "" : "\n" + busy));
+            saveBannerText.setTextColor(INK);
+            saveProgress.setVisibility(View.VISIBLE);
+            int percent = OfflineAudio.percent;
+            saveProgress.setIndeterminate(percent < 0);
+            if (percent >= 0) saveProgress.setProgress(percent);
+        } else if (!error.isEmpty()) {
+            saveBannerText.setText(error);
+            saveBannerText.setTextColor(0xffffb86c);
+            saveProgress.setVisibility(View.GONE);
+        } else {
+            saveBannerText.setText("✓ Saved offline: " + OfflineAudio.lastSavedTitle);
+            saveBannerText.setTextColor(RED);
+            saveProgress.setIndeterminate(false);
+            saveProgress.setProgress(100);
+            saveProgress.setVisibility(View.VISIBLE);
+        }
+    }
+
     private void refreshOfflineIndicators() {
         long rev = OfflineAudio.REVISION.get();
         String status = OfflineAudio.batch + "|" + OfflineAudio.saving + "|" + OfflineAudio.lastError;
+        renderSaveBanner();
         if (rev != offlineRevision || !status.equals(previousSaveStatus)) {
             boolean changed = rev != offlineRevision;
             offlineRevision = rev;
@@ -869,9 +940,9 @@ public final class MainActivity extends Activity {
         boolean saved = item != null && OfflineAudio.find(this, item.mediaId) != null;
         String ongoing = !OfflineAudio.batch.isEmpty() ? OfflineAudio.batch : OfflineAudio.saving;
         String message = !ongoing.isEmpty() ? (saved ? "✓ Offline  •  " + ongoing : ongoing)
-                : saved ? "✓ Available offline" : item != null ? "Not saved offline"
-                : !OfflineAudio.lastError.isEmpty() ? OfflineAudio.lastError : "Auto-save on";
-        int color = saved ? RED : MUTED;
+                : !OfflineAudio.lastError.isEmpty() ? OfflineAudio.lastError
+                : saved ? "✓ Available offline" : item != null ? "Not saved offline" : "Auto-save on";
+        int color = ongoing.isEmpty() && !OfflineAudio.lastError.isEmpty() ? 0xffffb86c : saved ? RED : MUTED;
         if (nowOffline != null) { nowOffline.setText(message); nowOffline.setTextColor(color); }
         if (miniOffline != null) { miniOffline.setText(message); miniOffline.setTextColor(color); }
         if (controller != null) refreshQueueRows(controller.getMediaItemCount() > 0,
@@ -1062,7 +1133,11 @@ public final class MainActivity extends Activity {
 
     private void togglePlayback() {
         if (controller == null || controller.getMediaItemCount() == 0) return;
-        if (controller.getPlaybackState() == Player.STATE_ENDED) {
+        if (controller.getPlayerError() != null || controller.getPlaybackState() == Player.STATE_IDLE) {
+            OfflineAudio.lastError = "";
+            controller.prepare();
+            controller.play();
+        } else if (controller.getPlaybackState() == Player.STATE_ENDED) {
             controller.seekTo(0);
             controller.play();
         } else if (controller.getPlayWhenReady()) controller.pause();
@@ -1477,7 +1552,8 @@ public final class MainActivity extends Activity {
         intent.setAction(enqueue ? PlaybackService.ACTION_QUEUE_URL : PlaybackService.ACTION_PLAY_URL);
         intent.putExtra(PlaybackService.EXTRA_URL, normalizeForExtractor(source));
         startService(intent);
-        toast(enqueue ? "Memuat lagu ke antrean…" : "Memuat audio di background…");
+        if (!enqueue) switchTo(PLAYER_TAB);
+        toast(enqueue ? "Adding to queue…" : "Preparing offline audio…");
     }
 
     private void pauseWebAudio(WebView web) {
@@ -1512,6 +1588,7 @@ public final class MainActivity extends Activity {
         super.onResume();
         if (currentTab == HISTORY_TAB) refreshHistory();
         if (currentTab == LIBRARY_TAB) refreshLibrary();
+        refreshOfflineIndicators();
     }
 
     @Override protected void onStart() {
