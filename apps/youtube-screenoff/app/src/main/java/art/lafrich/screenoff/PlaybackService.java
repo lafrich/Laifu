@@ -131,6 +131,8 @@ public final class PlaybackService extends MediaSessionService {
                 worker.execute(() -> {
                     try {
                         if (generation.get() != requestId) return;
+                        OfflineAudio.batch = "Loading playlist…";
+                        OfflineAudio.lastError = "";
                         java.util.ArrayList<String> urls = saved != null ? saved
                                 : YouTubeResolver.playlistUrls(album);
                         boolean first = replace;
@@ -138,19 +140,24 @@ public final class PlaybackService extends MediaSessionService {
                         int failedCount = 0;
                         for (String link : urls) {
                             if (generation.get() != requestId) return;
+                            OfflineAudio.batch = "Saving playlist " + (savedCount+failedCount+1) + "/" + urls.size();
                             if (resolveAndApply(link, requestId, first, 0L)) { first = false; savedCount++; }
                             else failedCount++;
                         }
                         final int completed = savedCount, failures = failedCount;
+                        OfflineAudio.lastError = failures == 0 ? "" : failures + " tracks could not be saved offline";
                         main.post(() -> {
                             if (generation.get() == requestId)
                                 Toast.makeText(this, completed + " tracks saved offline" + (failures > 0 ? ", " + failures + " failed" : ""), Toast.LENGTH_LONG).show();
                         });
                     } catch (Exception error) {
+                        OfflineAudio.lastError = "Playlist could not be loaded";
                         main.post(() -> {
                             if (generation.get() == requestId)
                                 Toast.makeText(this, "Gagal membuka album/playlist: " + error.getMessage(), Toast.LENGTH_LONG).show();
                         });
+                    } finally {
+                        OfflineAudio.batch = "";
                     }
                 });
             } else if (playNow || queueNext) {
