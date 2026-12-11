@@ -98,7 +98,7 @@ public final class MainActivity extends Activity {
     private FrameLayout browserHolder;
     private ScrollView detailPage;
     private ScrollView libraryPage;
-    private LinearLayout libraryList, fullControls, fullTimeline, queueRows;
+    private LinearLayout libraryList, fullControls, fullTimeline, queueRows, compactHead;
     private Button libraryTab, compactPlay, compactNext, shuffleBtn, repeatBtn;
     private android.widget.ImageView artwork, miniArtwork;
     private android.widget.ProgressBar miniProgress;
@@ -564,6 +564,7 @@ public final class MainActivity extends Activity {
         outerParams.topMargin = dp(8);
 
         LinearLayout head = new LinearLayout(this);
+        compactHead = head;
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
         miniArtwork = new android.widget.ImageView(this);
@@ -728,7 +729,7 @@ public final class MainActivity extends Activity {
         }
         refreshArtwork(item);
         if (compactPlay != null) {
-            compactPlay.setText(controller != null && controller.getPlayWhenReady() ? "Ⅱ" : "▶");
+            compactPlay.setText(controller != null && controller.getPlayWhenReady() && controller.getPlaybackState() != Player.STATE_ENDED ? "Ⅱ" : "▶");
             compactPlay.setEnabled(hasItem);
             compactNext.setEnabled(hasItem && controller.hasNextMediaItem());
         }
@@ -975,6 +976,7 @@ public final class MainActivity extends Activity {
         historyPage.setVisibility(currentTab == HISTORY_TAB ? View.VISIBLE : View.GONE);
         libraryPage.setVisibility(currentTab == LIBRARY_TAB ? View.VISIBLE : View.GONE);
         boolean full = currentTab == PLAYER_TAB;
+        compactHead.setVisibility(full ? View.GONE : View.VISIBLE);
         fullControls.setVisibility(full ? View.VISIBLE : View.GONE);
         fullTimeline.setVisibility(full ? View.VISIBLE : View.GONE);
         miniProgress.setVisibility(full ? View.GONE : View.VISIBLE);
@@ -1228,7 +1230,7 @@ public final class MainActivity extends Activity {
                                         entry.put("name", name);
                                         writeSavedPlaylists(lists);
                                     } catch (Exception ignored) { }
-                                    showSavedPlaylists();
+                                    if (currentTab == LIBRARY_TAB) refreshLibrary(); else showSavedPlaylists();
                                 }).show();
                     } else {
                         new android.app.AlertDialog.Builder(this).setTitle("Delete saved playlist?")
@@ -1236,10 +1238,10 @@ public final class MainActivity extends Activity {
                                 .setNegativeButton("Cancel", null).setPositiveButton("Delete", (dialog,which) -> {
                                     lists.remove(index);
                                     writeSavedPlaylists(lists);
-                                    showSavedPlaylists();
+                                    if (currentTab == LIBRARY_TAB) refreshLibrary(); else showSavedPlaylists();
                                 }).show();
                     }
-                }).setNegativeButton("Back", (d,w) -> showSavedPlaylists()).show();
+                }).setNegativeButton("Back", (d,w) -> { if (currentTab != LIBRARY_TAB) showSavedPlaylists(); }).show();
     }
 
     private boolean isYouTubeVideo(String link) {
@@ -1315,6 +1317,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         if (currentTab == HISTORY_TAB) refreshHistory();
+        if (currentTab == LIBRARY_TAB) refreshLibrary();
     }
 
     @Override protected void onStart() {
