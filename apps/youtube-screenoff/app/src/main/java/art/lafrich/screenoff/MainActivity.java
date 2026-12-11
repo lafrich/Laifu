@@ -256,7 +256,7 @@ public final class MainActivity extends Activity {
         updateTabs();
         refreshPlayer();
         pages[YOUTUBE].loadUrl("https://m.youtube.com/");
-        switchTo(MUSIC);
+        switchTo(OfflineAudio.connected(this) ? MUSIC : LIBRARY_TAB);
         consumeSharedIntent(getIntent());
         connectPlayer();
     }
@@ -1363,9 +1363,14 @@ public final class MainActivity extends Activity {
         org.json.JSONObject entry = lists.optJSONObject(index);
         if (entry == null) return;
         new android.app.AlertDialog.Builder(this).setTitle(entry.optString("name", "Playlist"))
-                .setItems(new String[]{"Play all now", "Add all to queue", "Rename", "Delete"}, (d,w) -> {
+                .setItems(new String[]{"Play all now", "Add all to queue", "Rename", "Delete", "Save offline"}, (d,w) -> {
                     if (w == 0 || w == 1) {
                         playSavedEntry(entry, w == 1);
+                    } else if (w == 4) {
+                        java.util.ArrayList<String> ids = new java.util.ArrayList<>();
+                        JSONArray tracks = entry.optJSONArray("tracks");
+                        if (tracks != null) for (int i = 0; i < tracks.length(); i++) ids.add(tracks.optString(i));
+                        confirmOfflineSave(ids);
                     } else if (w == 2) {
                         EditText input = new EditText(this);
                         input.setSingleLine(true);
