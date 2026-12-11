@@ -54,12 +54,13 @@ public final class MainActivity extends Activity {
     private static final int MUSIC = 1;
     private static final int PLAYER_TAB = 2;
     private static final int HISTORY_TAB = 3;
-    // Windows XP-inspired classic palette.
-    private static final int INK = 0xff202020;
-    private static final int PAPER = 0xfff5f4ef;
-    private static final int BG = 0xffece9d8;
-    private static final int RED = 0xff245edb;
-    private static final int MUTED = 0xff555555;
+    private static final int LIBRARY_TAB = 4;
+    // Dark music-player palette, with Lafrich's own app identity.
+    private static final int INK = 0xfff5f5f5;
+    private static final int PAPER = 0xff242424;
+    private static final int BG = 0xff121212;
+    private static final int RED = 0xff1ed760;
+    private static final int MUTED = 0xffb3b3b3;
     private static final int LCD = INK;
     private static final int PANEL = PAPER;
 
@@ -96,6 +97,16 @@ public final class MainActivity extends Activity {
     private LinearLayout playRow;
     private FrameLayout browserHolder;
     private ScrollView detailPage;
+    private ScrollView libraryPage;
+    private LinearLayout libraryList, fullControls, fullTimeline, queueRows;
+    private Button libraryTab, compactPlay, compactNext, shuffleBtn, repeatBtn;
+    private android.widget.ImageView artwork, miniArtwork;
+    private android.widget.ProgressBar miniProgress;
+    private TextView artistLabel;
+    private int playerReturnTab = MUSIC;
+    private String artworkKey = "", queueSignature = "";
+    private final java.util.concurrent.ExecutorService artworkWorker =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
 
     private ListenableFuture<MediaController> controllerFuture;
     private MediaController controller;
@@ -118,39 +129,40 @@ public final class MainActivity extends Activity {
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
         getWindow().getDecorView().setSystemUiVisibility(
-                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+                0);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BG);
-        root.setPadding(dp(7), dp(7), dp(7), dp(5));
+        root.setPadding(dp(12), dp(8), dp(12), dp(4));
 
         LinearLayout brandRow = new LinearLayout(this);
         brandRow.setGravity(Gravity.CENTER_VERTICAL);
         brandRow.setPadding(dp(9), dp(5), dp(9), dp(5));
-        brandRow.setBackground(classicSurface(0xff4286ed, 0xff1645a0, 0xff17438d));
+        brandRow.setBackground(round(BG, 12));
         android.widget.ImageView brandIcon = new android.widget.ImageView(this);
         brandIcon.setImageResource(R.drawable.classic_player_icon);
         LinearLayout.LayoutParams brandIconParams = new LinearLayout.LayoutParams(dp(26), dp(26));
         brandIconParams.rightMargin = dp(6);
         brandRow.addView(brandIcon, brandIconParams);
-        TextView heading = label("Free Youtube", 16, Color.WHITE, true);
+        TextView heading = label("Free Youtube", 22, Color.WHITE, true);
         heading.setSingleLine(true);
         brandRow.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
-        brandRow.addView(label("by Lafrich", 10, 0xffe7efff, false));
-        root.addView(brandRow, new LinearLayout.LayoutParams(-1, dp(35)));
+        brandRow.addView(label("by Lafrich", 10, MUTED, false));
+        root.addView(brandRow, new LinearLayout.LayoutParams(-1, dp(48)));
 
         LinearLayout tabRow = new LinearLayout(this);
         tabRow.setPadding(0, dp(5), 0, 0);
-        youtubeTab = button("Video", PAPER);
-        musicTab = button("Music", PAPER);
-        playerTab = button("Player", PAPER);
-        historyTab = button("History", PAPER);
-        tabRow.addView(youtubeTab, tabParams(0));
-        tabRow.addView(musicTab, tabParams(5));
-        tabRow.addView(playerTab, tabParams(5));
-        tabRow.addView(historyTab, tabParams(5));
-        root.addView(tabRow);
+        youtubeTab = button("▣  Video", PAPER);
+        musicTab = button("♪  Music", PAPER);
+        playerTab = button("Now playing", PAPER);
+        historyTab = button("◷  History", PAPER);
+        libraryTab = button("▤  Library", PAPER);
+        tabRow.addView(musicTab, tabParams(0));
+        tabRow.addView(youtubeTab, tabParams(4));
+        tabRow.addView(libraryTab, tabParams(4));
+        tabRow.addView(historyTab, tabParams(4));
+        libraryTab.setOnClickListener(v -> switchTo(LIBRARY_TAB));
         youtubeTab.setOnClickListener(v -> switchTo(YOUTUBE));
         musicTab.setOnClickListener(v -> switchTo(MUSIC));
         playerTab.setOnClickListener(v -> switchTo(PLAYER_TAB));
@@ -200,6 +212,9 @@ public final class MainActivity extends Activity {
         historyPage = makeHistoryPage();
         historyPage.setVisibility(View.GONE);
         contentHost.addView(historyPage, new FrameLayout.LayoutParams(-1, -1));
+        libraryPage = makeLibraryPage();
+        libraryPage.setVisibility(View.GONE);
+        contentHost.addView(libraryPage, new FrameLayout.LayoutParams(-1, -1));
 
         playRow = new LinearLayout(this);
         playRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -229,11 +244,14 @@ public final class MainActivity extends Activity {
         hint.setTextSize(11);
         hint.setPadding(dp(3), dp(7), dp(3), dp(2));
         root.addView(hint);
+        hint.setVisibility(View.GONE);
+        root.addView(tabRow);
 
         setContentView(root);
         updateTabs();
         refreshPlayer();
         pages[YOUTUBE].loadUrl("https://m.youtube.com/");
+        switchTo(MUSIC);
         consumeSharedIntent(getIntent());
         connectPlayer();
     }
@@ -251,28 +269,45 @@ public final class MainActivity extends Activity {
         detail.setOrientation(LinearLayout.VERTICAL);
         detail.setPadding(dp(16), dp(18), dp(16), dp(18));
 
-        TextView eyebrow = label("Now playing", 17, RED, true);
-        eyebrow.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
-        detail.addView(eyebrow);
+        LinearLayout playerHeading = new LinearLayout(this);
+        Button closePlayer = button("⌄", PAPER);
+        closePlayer.setTextSize(24);
+        closePlayer.setContentDescription("Close now playing");
+        closePlayer.setOnClickListener(v -> switchTo(playerReturnTab));
+        playerHeading.addView(closePlayer, new LinearLayout.LayoutParams(dp(48), dp(44)));
+        TextView eyebrow = label("NOW PLAYING", 13, MUTED, true);
+        eyebrow.setGravity(Gravity.CENTER);
+        playerHeading.addView(eyebrow, new LinearLayout.LayoutParams(0, dp(44), 1));
+        playerHeading.addView(new View(this), new LinearLayout.LayoutParams(dp(48), dp(44)));
+        detail.addView(playerHeading);
+        artwork = new android.widget.ImageView(this);
+        artwork.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
+        artwork.setImageResource(R.drawable.classic_player_icon);
+        artwork.setBackground(round(PAPER, 12));
+        artwork.setClipToOutline(true);
+        int artSize = Math.min(dp(290), Math.max(dp(150), getResources().getDisplayMetrics().widthPixels - dp(64)));
+        LinearLayout.LayoutParams artParams = new LinearLayout.LayoutParams(artSize, artSize);
+        artParams.gravity = Gravity.CENTER_HORIZONTAL;
+        artParams.topMargin = dp(12);
+        detail.addView(artwork, artParams);
 
         detailTitle = label("Nothing playing yet", 23, INK, true);
         detailTitle.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
-        detailTitle.setBackground(lcd());
+        detailTitle.setBackgroundColor(Color.TRANSPARENT);
         detailTitle.setPadding(dp(12), dp(12), dp(12), dp(12));
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(-1, -2);
         titleParams.topMargin = dp(8);
         detail.addView(detailTitle, titleParams);
 
-        TextView desc = label(
-                "Kontrol player selalu tersedia di bagian bawah, termasuk saat kamu berpindah tab.",
-                13, MUTED, false);
+        artistLabel = label("YouTube / Music", 14, MUTED, false);
+        TextView desc = artistLabel;
         LinearLayout.LayoutParams descParams = new LinearLayout.LayoutParams(-1, -2);
         descParams.topMargin = dp(8);
         detail.addView(desc, descParams);
 
         LinearLayout queueHeader = new LinearLayout(this);
         queueHeader.setGravity(Gravity.CENTER_VERTICAL);
-        TextView upnext = label("Playlist", 15, INK, true);
+        TextView upnext = label("Play queue", 19, INK, true);
         queueHeader.addView(upnext, new LinearLayout.LayoutParams(0, -2, 1));
         Button clearPlaylist = button("Clear playlist", PAPER);
         queueHeader.addView(clearPlaylist, new LinearLayout.LayoutParams(dp(112), dp(40)));
@@ -297,6 +332,10 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams queueListParams = new LinearLayout.LayoutParams(-1, -2);
         queueListParams.topMargin = dp(12);
         detail.addView(queueDetails, queueListParams);
+        queueDetails.setVisibility(View.GONE);
+        queueRows = new LinearLayout(this);
+        queueRows.setOrientation(LinearLayout.VERTICAL);
+        detail.addView(queueRows);
 
         LinearLayout savedRow = new LinearLayout(this);
         Button savePlaylist = button("Save playlist", PAPER);
@@ -309,7 +348,7 @@ public final class MainActivity extends Activity {
         savedRowParams.topMargin = dp(10);
         detail.addView(savedRow, savedRowParams);
         savePlaylist.setOnClickListener(v -> saveCurrentPlaylist());
-        savedPlaylists.setOnClickListener(v -> showSavedPlaylists());
+        savedPlaylists.setOnClickListener(v -> switchTo(LIBRARY_TAB));
 
         TextView note = label(
                 "Add songs with + Queue, or import an entire album with Album / list. Save after all tracks finish loading.",
@@ -319,6 +358,90 @@ public final class MainActivity extends Activity {
         detail.addView(note, noteParams);
         scroll.addView(detail);
         return scroll;
+    }
+
+    private ScrollView makeLibraryPage() {
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout outer = new LinearLayout(this);
+        outer.setOrientation(LinearLayout.VERTICAL);
+        outer.setPadding(dp(4), dp(10), dp(4), dp(16));
+        LinearLayout header = new LinearLayout(this);
+        TextView title = label("Your library", 27, INK, true);
+        title.setGravity(Gravity.CENTER_VERTICAL);
+        header.addView(title, new LinearLayout.LayoutParams(0, dp(48), 1));
+        Button add = button("+ Save queue", RED);
+        header.addView(add, new LinearLayout.LayoutParams(dp(110), dp(44)));
+        add.setOnClickListener(v -> saveCurrentPlaylist());
+        outer.addView(header);
+        TextView subtitle = label("PLAYLISTS  •  SAVED ON THIS DEVICE", 11, MUTED, true);
+        subtitle.setPadding(0, dp(12), 0, dp(12));
+        outer.addView(subtitle);
+        libraryList = new LinearLayout(this);
+        libraryList.setOrientation(LinearLayout.VERTICAL);
+        outer.addView(libraryList);
+        scroll.addView(outer);
+        return scroll;
+    }
+
+    private void refreshLibrary() {
+        if (libraryList == null) return;
+        libraryList.removeAllViews();
+        JSONArray lists = readSavedPlaylists();
+        if (lists.length() == 0) {
+            TextView empty = label("Your playlists live here.\nAdd songs or an album, then save your queue.", 15, MUTED, false);
+            empty.setPadding(dp(8), dp(18), dp(8), dp(18));
+            libraryList.addView(empty);
+            return;
+        }
+        for (int i = 0; i < lists.length(); i++) {
+            final int index = i;
+            org.json.JSONObject entry = lists.optJSONObject(i);
+            if (entry == null) continue;
+            JSONArray tracks = entry.optJSONArray("tracks");
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(4), dp(7), dp(4), dp(7));
+            TextView tile = label("♫", 28, INK, true);
+            tile.setGravity(Gravity.CENTER);
+            tile.setBackground(round(0xff35465a, 6));
+            row.addView(tile, new LinearLayout.LayoutParams(dp(58), dp(58)));
+            LinearLayout titles = new LinearLayout(this);
+            titles.setOrientation(LinearLayout.VERTICAL);
+            titles.setPadding(dp(12), 0, dp(4), 0);
+            TextView name = label(entry.optString("name", "Playlist"), 16, INK, true);
+            name.setMaxLines(2);
+            titles.addView(name);
+            titles.addView(label("Playlist  •  " + (tracks == null ? 0 : tracks.length()) + " tracks", 12, MUTED, false));
+            row.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
+            Button play = button("▶", RED);
+            play.setContentDescription("Play " + entry.optString("name"));
+            play.setOnClickListener(v -> playSavedEntry(entry, false));
+            row.addView(play, new LinearLayout.LayoutParams(dp(44), dp(44)));
+            Button more = button("⋮", PAPER);
+            more.setContentDescription("Playlist options");
+            more.setOnClickListener(v -> savedPlaylistActions(lists, index));
+            row.addView(more, new LinearLayout.LayoutParams(dp(40), dp(44)));
+            titles.setOnClickListener(v -> savedPlaylistActions(lists, index));
+            tile.setOnClickListener(v -> savedPlaylistActions(lists, index));
+            libraryList.addView(row);
+        }
+    }
+
+    private void playSavedEntry(org.json.JSONObject entry, boolean append) {
+        JSONArray tracks = entry.optJSONArray("tracks");
+        java.util.ArrayList<String> urls = new java.util.ArrayList<>();
+        if (tracks != null) for (int i = 0; i < tracks.length(); i++) {
+            String url = tracks.optString(i);
+            if (isYouTubeVideo(url)) urls.add(url);
+        }
+        if (urls.isEmpty()) { toast("Playlist kosong."); return; }
+        pauseWebAudio(activeBrowser());
+        Intent intent = new Intent(this, PlaybackService.class);
+        intent.setAction(append ? PlaybackService.ACTION_QUEUE_LIST : PlaybackService.ACTION_PLAY_LIST);
+        intent.putStringArrayListExtra(PlaybackService.EXTRA_URLS, urls);
+        startService(intent);
+        if (!append) switchTo(PLAYER_TAB);
+        toast("Loading saved playlist…");
     }
 
     private ScrollView makeHistoryPage() {
@@ -436,12 +559,20 @@ public final class MainActivity extends Activity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(10), dp(9), dp(10), dp(10));
-        card.setBackground(classicSurface(0xfff5f4ef, 0xffece9d8, 0xffaca899));
+        card.setBackground(round(0xff303030, 12));
         LinearLayout.LayoutParams outerParams = new LinearLayout.LayoutParams(-1, -2);
         outerParams.topMargin = dp(8);
 
         LinearLayout head = new LinearLayout(this);
         head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        miniArtwork = new android.widget.ImageView(this);
+        miniArtwork.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
+        miniArtwork.setImageResource(R.drawable.classic_player_icon);
+        miniArtwork.setBackground(round(PAPER, 5));
+        miniArtwork.setClipToOutline(true);
+        miniArtwork.setOnClickListener(v -> switchTo(PLAYER_TAB));
+        head.addView(miniArtwork, new LinearLayout.LayoutParams(dp(44), dp(44)));
         miniTitle = label("Nothing playing", 15, INK, true);
         miniTitle.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         miniTitle.setPadding(dp(8), dp(6), dp(8), dp(6));
@@ -454,16 +585,32 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams queuePosition = new LinearLayout.LayoutParams(-2, -2);
         queuePosition.leftMargin = dp(8);
         head.addView(miniQueue, queuePosition);
-        head.setBackground(lcd());
+        miniTitle.setOnClickListener(v -> switchTo(PLAYER_TAB));
+        miniQueue.setVisibility(View.GONE);
+        compactPlay = button("▶", PAPER);
+        compactPlay.setContentDescription("Play or pause");
+        compactPlay.setTextSize(22);
+        compactPlay.setOnClickListener(v -> togglePlayback());
+        head.addView(compactPlay, new LinearLayout.LayoutParams(dp(42), dp(44)));
+        compactNext = button("⏭", PAPER);
+        compactNext.setContentDescription("Next track");
+        compactNext.setTextSize(19);
+        compactNext.setOnClickListener(v -> nextTrack());
+        head.addView(compactNext, new LinearLayout.LayoutParams(dp(42), dp(44)));
         card.addView(head);
+        miniProgress = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        miniProgress.setMax(1000);
+        miniProgress.setProgressTintList(ColorStateList.valueOf(RED));
+        card.addView(miniProgress, new LinearLayout.LayoutParams(-1, dp(3)));
 
         LinearLayout timeline = new LinearLayout(this);
+        fullTimeline = timeline;
         timeline.setOrientation(LinearLayout.HORIZONTAL);
         progress = new SeekBar(this);
         progress.setMax(1000);
         progress.setProgressTintList(ColorStateList.valueOf(RED));
         progress.setThumbTintList(ColorStateList.valueOf(RED));
-        progress.setProgressBackgroundTintList(ColorStateList.valueOf(0xffb7b4a5));
+        progress.setProgressBackgroundTintList(ColorStateList.valueOf(0xff555555));
         timeline.addView(progress, new LinearLayout.LayoutParams(0, dp(32), 1));
         timeInfo = label("00:00 / --:--", 11, INK, false);
         timeInfo.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
@@ -486,6 +633,8 @@ public final class MainActivity extends Activity {
         });
 
         LinearLayout buttons = new LinearLayout(this);
+        fullControls = new LinearLayout(this);
+        fullControls.setOrientation(LinearLayout.VERTICAL);
         buttons.setOrientation(LinearLayout.HORIZONTAL);
         Button backward = button("−15", PAPER);
         prevBtn = button("⏮", PAPER);
@@ -493,7 +642,23 @@ public final class MainActivity extends Activity {
         nextBtn = button("⏭", PAPER);
         Button forward = button("+15", PAPER);
         speedBtn = button("1×", PAPER);
-        Button[] all = {backward, prevBtn, playPauseBtn, nextBtn, forward, speedBtn};
+        shuffleBtn = button("Shuffle", PAPER);
+        repeatBtn = button("Repeat", PAPER);
+        shuffleBtn.setOnClickListener(v -> {
+            if (controller != null && controller.isCommandAvailable(Player.COMMAND_SET_SHUFFLE_MODE))
+                controller.setShuffleModeEnabled(!controller.getShuffleModeEnabled());
+        });
+        repeatBtn.setOnClickListener(v -> {
+            if (controller != null && controller.isCommandAvailable(Player.COMMAND_SET_REPEAT_MODE)) {
+                int mode = controller.getRepeatMode();
+                controller.setRepeatMode(mode == Player.REPEAT_MODE_OFF ? Player.REPEAT_MODE_ALL :
+                        mode == Player.REPEAT_MODE_ALL ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_OFF);
+            }
+        });
+        playPauseBtn.setTextSize(25);
+        prevBtn.setTextSize(22);
+        nextBtn.setTextSize(22);
+        Button[] all = {shuffleBtn, prevBtn, playPauseBtn, nextBtn, repeatBtn};
         for (int i = 0; i < all.length; i++) {
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(42), 1);
             if (i != 0) p.leftMargin = dp(4);
@@ -505,7 +670,12 @@ public final class MainActivity extends Activity {
         nextBtn.setOnClickListener(v -> nextTrack());
         playPauseBtn.setOnClickListener(v -> togglePlayback());
         speedBtn.setOnClickListener(v -> cycleSpeed());
-        card.addView(buttons);
+        fullControls.addView(buttons);
+        LinearLayout extras = new LinearLayout(this);
+        for (Button b : new Button[]{backward, speedBtn, forward})
+            extras.addView(b, new LinearLayout.LayoutParams(0, dp(34), 1));
+        fullControls.addView(extras);
+        card.addView(fullControls);
 
         LinearLayout wrapper = new LinearLayout(this);
         wrapper.setOrientation(LinearLayout.VERTICAL);
@@ -552,6 +722,29 @@ public final class MainActivity extends Activity {
         miniTitle.setText(name);
         miniQueue.setText(hasItem ? (index + 1) + "/" + count : "0/0");
         if (detailTitle != null) detailTitle.setText(name);
+        if (artistLabel != null) {
+            CharSequence artist = item == null ? null : item.mediaMetadata.artist;
+            artistLabel.setText(artist == null ? "YouTube / Music" : artist);
+        }
+        refreshArtwork(item);
+        if (compactPlay != null) {
+            compactPlay.setText(controller != null && controller.getPlayWhenReady() ? "Ⅱ" : "▶");
+            compactPlay.setEnabled(hasItem);
+            compactNext.setEnabled(hasItem && controller.hasNextMediaItem());
+        }
+        if (shuffleBtn != null && controller != null) {
+            boolean shuffled = controller.getShuffleModeEnabled();
+            shuffleBtn.setText(shuffled ? "Shuffle ✓" : "Shuffle");
+            shuffleBtn.setTextColor(shuffled ? RED : MUTED);
+            shuffleBtn.setContentDescription(shuffled ? "Shuffle on" : "Shuffle off");
+            int mode = controller.getRepeatMode();
+            repeatBtn.setText(mode == Player.REPEAT_MODE_ONE ? "Repeat 1" :
+                    mode == Player.REPEAT_MODE_ALL ? "Repeat all" : "Repeat");
+            repeatBtn.setTextColor(mode == Player.REPEAT_MODE_OFF ? MUTED : RED);
+            repeatBtn.setContentDescription(mode == Player.REPEAT_MODE_ONE ? "Repeat one" :
+                    mode == Player.REPEAT_MODE_ALL ? "Repeat all" : "Repeat off");
+        }
+        refreshQueueRows(hasItem, count, index);
 
         if (playPauseBtn != null) {
             playPauseBtn.setText(controller != null && controller.getPlayWhenReady() ? "Ⅱ" : "▶");
@@ -581,11 +774,75 @@ public final class MainActivity extends Activity {
         refreshProgress();
     }
 
+    private void refreshQueueRows(boolean hasItem, int count, int index) {
+        if (queueRows == null) return;
+        StringBuilder signature = new StringBuilder().append(index).append(':').append(count);
+        if (hasItem) for (int i = 0; i < count; i++)
+            signature.append('|').append(controller.getMediaItemAt(i).mediaId);
+        if (signature.toString().equals(queueSignature)) return;
+        queueSignature = signature.toString();
+        queueRows.removeAllViews();
+        if (!hasItem) {
+            queueRows.addView(label("Nothing queued yet", 14, MUTED, false));
+            return;
+        }
+        for (int i = 0; i < count; i++) {
+            final int target = i;
+            CharSequence name = controller.getMediaItemAt(i).mediaMetadata.title;
+            TextView track = label((i == index ? "▶  " : (i + 1) + ".  ") +
+                    (name == null ? "Track " + (i + 1) : name), 14, i == index ? RED : INK, i == index);
+            track.setPadding(dp(8), dp(12), dp(8), dp(12));
+            track.setOnClickListener(v -> {
+                if (controller != null && target < controller.getMediaItemCount()) {
+                    controller.seekTo(target, 0);
+                    controller.play();
+                }
+            });
+            queueRows.addView(track);
+        }
+    }
+
+    private void refreshArtwork(MediaItem item) {
+        if (artwork == null || miniArtwork == null) return;
+        String key = item == null ? "" : item.mediaId;
+        if (key.equals(artworkKey)) return;
+        artworkKey = key;
+        artwork.setImageResource(R.drawable.classic_player_icon);
+        miniArtwork.setImageResource(R.drawable.classic_player_icon);
+        String id = null;
+        try {
+            Uri uri = Uri.parse(key);
+            id = uri.getQueryParameter("v");
+            if (id == null && !uri.getPathSegments().isEmpty())
+                id = uri.getLastPathSegment();
+        } catch (Exception ignored) { }
+        if (id == null || !id.matches("[A-Za-z0-9_-]{11}")) return;
+        final String url = "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg";
+        artworkWorker.execute(() -> {
+            try {
+                java.net.URLConnection c = new java.net.URL(url).openConnection();
+                c.setConnectTimeout(5000);
+                c.setReadTimeout(5000);
+                android.graphics.Bitmap bitmap;
+                try (java.io.InputStream in = c.getInputStream()) {
+                    bitmap = android.graphics.BitmapFactory.decodeStream(in);
+                }
+                if (bitmap != null) runOnUiThread(() -> {
+                    if (!destroyed && key.equals(artworkKey)) {
+                        artwork.setImageBitmap(bitmap);
+                        miniArtwork.setImageBitmap(bitmap);
+                    }
+                });
+            } catch (Exception ignored) { }
+        });
+    }
+
     private void refreshProgress() {
         if (progress == null || timeInfo == null) return;
         if (controller == null || controller.getMediaItemCount() == 0) {
             progress.setEnabled(false);
             if (!dragging) progress.setProgress(0);
+            if (miniProgress != null) miniProgress.setProgress(0);
             timeInfo.setText("00:00 / --:--");
             return;
         }
@@ -596,6 +853,8 @@ public final class MainActivity extends Activity {
         if (!dragging && canSeek) {
             progress.setProgress((int) Math.min(1000, position * 1000L / duration));
         }
+        if (miniProgress != null) miniProgress.setProgress(canSeek ?
+                (int) Math.min(1000, position * 1000L / duration) : 0);
         timeInfo.setText(formatTime(position) + " / " + (canSeek ? formatTime(duration) : "--:--"));
     }
 
@@ -612,7 +871,10 @@ public final class MainActivity extends Activity {
 
     private void togglePlayback() {
         if (controller == null || controller.getMediaItemCount() == 0) return;
-        if (controller.getPlayWhenReady()) controller.pause();
+        if (controller.getPlaybackState() == Player.STATE_ENDED) {
+            controller.seekTo(0);
+            controller.play();
+        } else if (controller.getPlayWhenReady()) controller.pause();
         else controller.play();
         refreshPlayer();
     }
@@ -674,7 +936,8 @@ public final class MainActivity extends Activity {
     }
 
     private void switchTo(int tab) {
-        if (tab < 0 || tab > HISTORY_TAB) return;
+        if (tab < 0 || tab > LIBRARY_TAB) return;
+        if (tab == PLAYER_TAB && currentTab != PLAYER_TAB) playerReturnTab = currentTab;
         if (tab != currentTab) {
             if (currentTab == YOUTUBE || currentTab == MUSIC) {
                 addressDrafts[currentTab] = address.getText().toString();
@@ -695,20 +958,28 @@ public final class MainActivity extends Activity {
         address.clearFocus();
         updateTabs();
         if (tab == HISTORY_TAB) refreshHistory();
+        if (tab == LIBRARY_TAB) refreshLibrary();
     }
 
     private void updateTabs() {
-        Button[] tabs = {youtubeTab, musicTab, playerTab, historyTab};
+        Button[] tabs = {youtubeTab, musicTab, playerTab, historyTab, libraryTab};
         for (int i = 0; i < tabs.length; i++) {
             boolean active = currentTab == i;
-            tabs[i].setTextColor(active ? Color.WHITE : INK);
-            tabs[i].setBackground(classicButton(active));
+            tabs[i].setTextColor(active ? RED : MUTED);
+            tabs[i].setBackground(round(BG, 8));
         }
 
         boolean browser = currentTab == YOUTUBE || currentTab == MUSIC;
         browserHolder.setVisibility(browser ? View.VISIBLE : View.GONE);
         detailPage.setVisibility(currentTab == PLAYER_TAB ? View.VISIBLE : View.GONE);
         historyPage.setVisibility(currentTab == HISTORY_TAB ? View.VISIBLE : View.GONE);
+        libraryPage.setVisibility(currentTab == LIBRARY_TAB ? View.VISIBLE : View.GONE);
+        boolean full = currentTab == PLAYER_TAB;
+        fullControls.setVisibility(full ? View.VISIBLE : View.GONE);
+        fullTimeline.setVisibility(full ? View.VISIBLE : View.GONE);
+        miniProgress.setVisibility(full ? View.GONE : View.VISIBLE);
+        compactPlay.setVisibility(full ? View.GONE : View.VISIBLE);
+        compactNext.setVisibility(full ? View.GONE : View.VISIBLE);
         linkRow.setVisibility(browser ? View.VISIBLE : View.GONE);
         playRow.setVisibility(browser ? View.VISIBLE : View.GONE);
         pages[YOUTUBE].setVisibility(currentTab == YOUTUBE ? View.VISIBLE : View.GONE);
@@ -731,7 +1002,7 @@ public final class MainActivity extends Activity {
     }
 
     private void navigate() {
-        if (currentTab == PLAYER_TAB || currentTab == HISTORY_TAB) return;
+        if (currentTab == PLAYER_TAB || currentTab == HISTORY_TAB || currentTab == LIBRARY_TAB) return;
         String value = address.getText().toString().trim();
         if (value.isEmpty()) return;
         if (!value.startsWith("https://") && !value.startsWith("http://")) {
@@ -758,7 +1029,7 @@ public final class MainActivity extends Activity {
     }
 
     private void playSelected(boolean enqueue) {
-        if (currentTab == PLAYER_TAB || currentTab == HISTORY_TAB) {
+        if (currentTab == PLAYER_TAB || currentTab == HISTORY_TAB || currentTab == LIBRARY_TAB) {
             toast("Buka tab YouTube atau Music untuk memilih lagu.");
             return;
         }
@@ -883,6 +1154,7 @@ public final class MainActivity extends Activity {
 
     private void writeSavedPlaylists(JSONArray lists) {
         playlistPrefs().edit().putString("lists", lists.toString()).apply();
+        refreshLibrary();
     }
 
     private void saveCurrentPlaylist() {
@@ -944,18 +1216,7 @@ public final class MainActivity extends Activity {
         new android.app.AlertDialog.Builder(this).setTitle(entry.optString("name", "Playlist"))
                 .setItems(new String[]{"Play all now", "Add all to queue", "Rename", "Delete"}, (d,w) -> {
                     if (w == 0 || w == 1) {
-                        JSONArray tracks = entry.optJSONArray("tracks");
-                        java.util.ArrayList<String> urls = new java.util.ArrayList<>();
-                        if (tracks != null) for (int i = 0; i < tracks.length(); i++) {
-                            String url = tracks.optString(i);
-                            if (isYouTubeVideo(url)) urls.add(url);
-                        }
-                        if (urls.isEmpty()) { toast("Playlist kosong."); return; }
-                        Intent intent = new Intent(this, PlaybackService.class);
-                        intent.setAction(w == 0 ? PlaybackService.ACTION_PLAY_LIST : PlaybackService.ACTION_QUEUE_LIST);
-                        intent.putStringArrayListExtra(PlaybackService.EXTRA_URLS, urls);
-                        startService(intent);
-                        toast("Loading saved playlist…");
+                        playSavedEntry(entry, w == 1);
                     } else if (w == 2) {
                         EditText input = new EditText(this);
                         input.setSingleLine(true);
@@ -1038,7 +1299,7 @@ public final class MainActivity extends Activity {
         shared = shared.replaceAll("[),.]+$", "");
         Uri uri = Uri.parse(shared);
         if ("music.youtube.com".equalsIgnoreCase(uri.getHost())) switchTo(MUSIC);
-        else if (currentTab == PLAYER_TAB || currentTab == HISTORY_TAB)
+        else if (currentTab == PLAYER_TAB || currentTab == HISTORY_TAB || currentTab == LIBRARY_TAB)
             switchTo(lastBrowserTab);
         address.setText(shared);
         addressDrafts[currentTab] = shared;
@@ -1073,7 +1334,9 @@ public final class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        if (currentTab == PLAYER_TAB || currentTab == HISTORY_TAB) {
+        if (currentTab == PLAYER_TAB) {
+            switchTo(playerReturnTab);
+        } else if (currentTab == HISTORY_TAB || currentTab == LIBRARY_TAB) {
             switchTo(lastBrowserTab);
         } else if (activeBrowser().canGoBack()) {
             activeBrowser().goBack();
@@ -1086,6 +1349,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         destroyed = true;
+        artworkWorker.shutdownNow();
         tickerRunning = false;
         uiHandler.removeCallbacks(ticker);
         if (controller != null) controller.removeListener(listener);
@@ -1100,7 +1364,7 @@ public final class MainActivity extends Activity {
         Button b = new Button(this);
         b.setText(label);
         boolean accented = color == RED || color == 0xff416047;
-        b.setTextColor(accented ? Color.WHITE : INK);
+        b.setTextColor(accented ? BG : INK);
         b.setTextSize(12);
         b.setAllCaps(false);
         b.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
@@ -1112,13 +1376,13 @@ public final class MainActivity extends Activity {
         b.setBackground(classicButton(accented));
         b.setTextColor(new ColorStateList(
                 new int[][]{new int[]{-android.R.attr.state_enabled}, new int[]{}},
-                new int[]{0xff888888, accented ? Color.WHITE : INK}));
+                new int[]{0xff888888, accented ? BG : INK}));
         b.setGravity(Gravity.CENTER);
         return b;
     }
 
     private android.graphics.drawable.Drawable lcd() {
-        return classicSurface(Color.WHITE, Color.WHITE, 0xff7f9db9);
+        return round(PAPER, 8);
     }
 
     private GradientDrawable classicSurface(int top, int bottom, int border) {
@@ -1130,16 +1394,10 @@ public final class MainActivity extends Activity {
     }
 
     private android.graphics.drawable.Drawable classicButton(boolean accent) {
-        android.graphics.drawable.StateListDrawable states =
-                new android.graphics.drawable.StateListDrawable();
-        states.addState(new int[]{-android.R.attr.state_enabled},
-                classicSurface(0xffefede5, 0xffe2dfd4, 0xffb9b5a7));
-        states.addState(new int[]{android.R.attr.state_pressed},
-                accent ? classicSurface(0xff1746a1, 0xff3477de, 0xff16438c)
-                       : classicSurface(0xffd6d9dc, 0xfff4f5f6, 0xff516e96));
-        states.addState(new int[]{},
-                accent ? classicSurface(0xff4689f0, 0xff245edb, 0xff17458b)
-                       : classicSurface(0xffffffff, 0xffe7e6df, 0xff7f9db9));
+        android.graphics.drawable.StateListDrawable states = new android.graphics.drawable.StateListDrawable();
+        states.addState(new int[]{-android.R.attr.state_enabled}, round(PAPER, 22));
+        states.addState(new int[]{android.R.attr.state_pressed}, round(accent ? 0xff15ad4b : 0xff444444, 22));
+        states.addState(new int[]{}, round(accent ? RED : PAPER, 22));
         return states;
     }
 
