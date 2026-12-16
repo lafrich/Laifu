@@ -41,7 +41,7 @@ public final class YouTubeResolver {
             initialized = true;
         }
 
-        StreamExtractor extractor = ServiceList.YouTube.getStreamExtractor(youtubeUrl);
+        StreamExtractor extractor = ServiceList.YouTube.getStreamExtractor(canonicalVideoUrl(youtubeUrl));
         extractor.fetchPage();
         List<AudioStream> streams = extractor.getAudioStreams();
         AudioStream best = null;
@@ -101,6 +101,30 @@ public final class YouTubeResolver {
         }
         if (urls.isEmpty()) throw new IOException("Album/playlist tidak berisi track publik");
         return urls;
+    }
+
+    // Video and Music tabs may supply mobile, share, Shorts or Live URLs.
+    // Keep saved playlist IDs unchanged, but use a consistent watch URL for extraction.
+    private static String canonicalVideoUrl(String raw) {
+        try {
+            android.net.Uri uri = android.net.Uri.parse(raw);
+            String host = uri.getHost();
+            if (host == null) return raw;
+            host = host.toLowerCase(java.util.Locale.ROOT);
+            String id = null;
+            java.util.List<String> segments = uri.getPathSegments();
+            if ("youtu.be".equals(host) && !segments.isEmpty()) {
+                id = segments.get(0);
+            } else if ("youtube.com".equals(host) || host.endsWith(".youtube.com")) {
+                id = uri.getQueryParameter("v");
+                if (id == null && segments.size() >= 2
+                        && ("shorts".equals(segments.get(0)) || "live".equals(segments.get(0))
+                        || "embed".equals(segments.get(0)))) id = segments.get(1);
+            }
+            if (id != null && id.matches("[A-Za-z0-9_-]{11}"))
+                return "https://www.youtube.com/watch?v=" + id;
+        } catch (Exception ignored) { }
+        return raw;
     }
 
     private static int trackRank(AudioStream stream) {
