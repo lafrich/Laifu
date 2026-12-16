@@ -42,6 +42,35 @@ public final class PlaybackService extends MediaSessionService {
     // Invalidate queued resolver responses after a new Play Now request.
     private final AtomicInteger generation = new AtomicInteger();
     private ExoPlayer player;
+    private static final long STREAM_TTL_MS = 15 * 60 * 1000L;
+    private final java.util.LinkedHashMap<String, StreamSource> streams =
+            new java.util.LinkedHashMap<String, StreamSource>(32, .75f, true) {
+                @Override protected boolean removeEldestEntry(java.util.Map.Entry<String, StreamSource> e) {
+                    return size() > 100;
+                }
+            };
+    private static final class StreamSource {
+        final YouTubeResolver.Result result;
+        final long resolvedAt = android.os.SystemClock.elapsedRealtime();
+        StreamSource(YouTubeResolver.Result result) { this.result = result; }
+    }
+    private YouTubeResolver.Result streamFor(String link) throws Exception {
+        synchronized (streams) {
+            StreamSource cached = streams.get(link);
+            if (cached != null && android.os.SystemClock.elapsedRealtime() - cached.resolvedAt < STREAM_TTL_MS)
+                return cached.result;
+        }
+        YouTubeResolver.Result result = YouTubeResolver.resolve(link);
+        synchronized (streams) { streams.put(link, new StreamSource(result)); }
+        return result;
+    }
+    private android.net.Uri streamUri(String link) {
+        return new android.net.Uri.Builder().scheme("ytstream").authority("audio")
+                .appendQueryParameter("url", link).build();
+    }
+    private boolean onlineMode() {
+        return getSharedPreferences("playback_modes", MODE_PRIVATE).getBoolean("online", true);
+    }
     private MediaSession mediaSession;
     private final Runnable progressSaver = new Runnable() {
         @Override public void run() {
@@ -68,7 +97,22 @@ public final class PlaybackService extends MediaSessionService {
 
     @Override public void onCreate() {
         super.onCreate();
-        player = new ExoPlayer.Builder(this).build();
+        androidx.media3.datasource.DataSource.Factory dataSource =
+                new androidx.media3.datasource.ResolvingDataSource.Factory(
+                        new androidx.media3.datasource.DefaultDataSource.Factory(this), spec -> {
+                    if (!"ytstream".equals(spec.uri.getScheme())) return spec;
+                    String link = spec.uri.getQueryParameter("url");
+                    if (link == null) throw new java.io.IOException("Missing stream URL");
+                    try {
+                        return spec.withUri(android.net.Uri.parse(streamFor(link).audioUrl));
+                    } catch (Exception e) {
+                        throw new java.io.IOException("Could not open online stream", e);
+                    }
+                });
+        player = new ExoPlayer.Builder(this)
+                .setMediaSourceFactory(new androidx.media3.exoplayer.source.DefaultMediaSourceFactory(this)
+                        .setDataSourceFactory(dataSource))
+                .build();
         player.setAudioAttributes(
                 new AudioAttributes.Builder()
                         .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
@@ -118,6 +162,7 @@ public final class PlaybackService extends MediaSessionService {
         if (intent != null) {
             boolean playNow = ACTION_PLAY_URL.equals(intent.getAction());
             boolean queueNext = ACTION_QUEUE_URL.equals(intent.getAction());
+            final boolean online = onlineMode();
             if (ACTION_CLEAR_QUEUE.equals(intent.getAction())) {
                 generation.incrementAndGet();
                 persistCurrentPosition();
@@ -144,15 +189,15 @@ public final class PlaybackService extends MediaSessionService {
                         int failedCount = 0;
                         for (String link : urls) {
                             if (generation.get() != requestId) return;
-                            OfflineAudio.batch = "Saving playlist " + (savedCount+failedCount+1) + "/" + urls.size();
-                            if (resolveAndApply(link, requestId, first, 0L)) { first = false; savedCount++; }
+                            OfflineAudio.batch = (online ? "Queuing online " : "Saving playlist ") + (savedCount+failedCount+1) + "/" + urls.size();
+                            if (resolveAndApply(link, requestId, first, 0L, online)) { first = false; savedCount++; }
                             else failedCount++;
                         }
                         final int completed = savedCount, failures = failedCount;
-                        OfflineAudio.lastError = failures == 0 ? "" : failures + " tracks could not be saved offline";
+                        OfflineAudio.lastError = failures == 0 ? "" : failures + (online ? " tracks could not be queued" : " tracks could not be saved offline");
                         main.post(() -> {
                             if (generation.get() == requestId)
-                                Toast.makeText(this, completed + " tracks saved offline" + (failures > 0 ? ", " + failures + " failed" : ""), Toast.LENGTH_LONG).show();
+                                Toast.makeText(this, completed + (online ? " tracks queued" : " tracks saved offline") + (failures > 0 ? ", " + failures + " failed" : ""), Toast.LENGTH_LONG).show();
                         });
                     } catch (Exception error) {
                         OfflineAudio.lastError = "Playlist failed: " + shortError(error);
@@ -171,7 +216,7 @@ public final class PlaybackService extends MediaSessionService {
                     long resumeMs = playNow
                             ? Math.max(0L, intent.getLongExtra(EXTRA_POSITION_MS, 0L)) : 0L;
                     // Resolving serially preserves the queue order selected by the user.
-                    worker.execute(() -> resolveAndApply(link, requestId, playNow, resumeMs));
+                    worker.execute(() -> resolveAndApply(link, requestId, playNow, resumeMs, online));
                 }
             }
         }
@@ -179,14 +224,14 @@ public final class PlaybackService extends MediaSessionService {
         return START_NOT_STICKY;
     }
 
-    private boolean resolveAndApply(String link, int requestId, boolean playNow, long resumeMs) {
+    private boolean resolveAndApply(String link, int requestId, boolean playNow, long resumeMs, boolean online) {
         if (generation.get() != requestId) return false;
         try {
             OfflineAudio.lastError = "";
             OfflineAudio.Entry local = OfflineAudio.find(this, link);
             if (local == null && (link.startsWith("local:") || !OfflineAudio.connected(this)))
                 throw new java.io.IOException("Track not saved offline");
-            if (local == null) {
+            if (local == null && !online) {
                 OfflineAudio.saving = "Preparing audio…";
                 OfflineAudio.percent = -1;
                 OfflineAudio.lastError = "";
@@ -197,10 +242,21 @@ public final class PlaybackService extends MediaSessionService {
                     OfflineAudio.percent = -1;
                 }
             }
-            // Local-first: never queue a temporary streaming URL.
-            String title = local.title;
-            String artist = local.artist;
-            android.net.Uri source = android.net.Uri.fromFile(local.file);
+            // Reuse saved files in either mode. In Online mode, resolve metadata
+            // without downloading audio; resolve the actual stream again when needed.
+            final String title;
+            final String artist;
+            final android.net.Uri source;
+            if (local != null) {
+                title = local.title;
+                artist = local.artist;
+                source = android.net.Uri.fromFile(local.file);
+            } else {
+                YouTubeResolver.Result stream = streamFor(link);
+                title = stream.title;
+                artist = "YouTube";
+                source = streamUri(link);
+            }
             main.post(() -> {
                 if (generation.get() != requestId || player == null) return;
 
@@ -239,7 +295,7 @@ public final class PlaybackService extends MediaSessionService {
             });
             return true;
         } catch (Exception error) {
-            OfflineAudio.lastError = "Not saved: " + shortError(error);
+            OfflineAudio.lastError = (online ? "Cannot stream: " : "Not saved: ") + shortError(error);
             Log.e("YouTubeScreenOff", "Cannot save/play audio: " + link, error);
             main.post(() -> {
                 if (generation.get() != requestId) return;
