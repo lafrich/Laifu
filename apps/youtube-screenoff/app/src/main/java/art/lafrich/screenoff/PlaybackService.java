@@ -42,6 +42,7 @@ public final class PlaybackService extends MediaSessionService {
     // Invalidate queued resolver responses after a new Play Now request.
     private final AtomicInteger generation = new AtomicInteger();
     private ExoPlayer player;
+    private String retriedStream = "";
     private static final long STREAM_TTL_MS = 15 * 60 * 1000L;
     private final java.util.LinkedHashMap<String, StreamSource> streams =
             new java.util.LinkedHashMap<String, StreamSource>(32, .75f, true) {
@@ -131,14 +132,39 @@ public final class PlaybackService extends MediaSessionService {
                 modes.edit().putInt("repeat", mode).apply();
             }
             @Override public void onPlayerError(androidx.media3.common.PlaybackException error) {
-                OfflineAudio.lastError = "Playback failed: " + error.getErrorCodeName();
                 Log.e("YouTubeScreenOff", "Player error", error);
+                MediaItem item = player.getCurrentMediaItem();
+                boolean online = item != null && item.localConfiguration != null
+                        && "ytstream".equals(item.localConfiguration.uri.getScheme());
+                String key = item == null ? "" : player.getCurrentMediaItemIndex() + ":" + item.mediaId;
+                String code = error.getErrorCodeName();
+                boolean recoverable = code.contains("NETWORK_CONNECTION")
+                        || code.contains("IO_UNSPECIFIED") || code.contains("TIMEOUT");
+                if (online && recoverable && !key.equals(retriedStream)) {
+                    retriedStream = key;
+                    synchronized (streams) { streams.remove(item.mediaId); }
+                    OfflineAudio.lastError = "";
+                    int requestId = generation.get();
+                    main.postDelayed(() -> {
+                        if (player == null || generation.get() != requestId
+                                || player.getCurrentMediaItem() != item) return;
+                        player.prepare();
+                        player.play();
+                    }, 700L);
+                    return;
+                }
+                OfflineAudio.lastError = "Playback failed: " + code;
             }
             @Override public void onIsPlayingChanged(boolean playing) {
-                if (playing) markCurrentAsPlayed();
-                else persistCurrentPosition();
+                if (playing) {
+                    OfflineAudio.lastError = "";
+                    markCurrentAsPlayed();
+                } else persistCurrentPosition();
             }
             @Override public void onMediaItemTransition(@Nullable MediaItem item, int reason) {
+                if (player != null && item != null
+                        && !retriedStream.equals(player.getCurrentMediaItemIndex() + ":" + item.mediaId))
+                    retriedStream = "";
                 if (player != null && player.isPlaying()) markCurrentAsPlayed();
             }
             @Override public void onPlaybackStateChanged(int state) {
@@ -165,6 +191,7 @@ public final class PlaybackService extends MediaSessionService {
             final boolean online = onlineMode();
             if (ACTION_CLEAR_QUEUE.equals(intent.getAction())) {
                 generation.incrementAndGet();
+                retriedStream = "";
                 persistCurrentPosition();
                 player.stop();
                 player.clearMediaItems();
@@ -271,6 +298,7 @@ public final class PlaybackService extends MediaSessionService {
                         .build();
 
                 if (playNow) {
+                    retriedStream = "";
                     // "Play now" replaces the old queue. "Queue" only appends.
                     player.setMediaItem(item);
                     if (resumeMs > 0L) player.seekTo(resumeMs);
