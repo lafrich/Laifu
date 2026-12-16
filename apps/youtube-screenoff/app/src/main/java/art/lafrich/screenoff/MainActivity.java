@@ -103,6 +103,31 @@ public final class MainActivity extends Activity {
     private boolean offlineBusy;
     private TextView offlineStatus;
     private TextView nowOffline, miniOffline, autoSaveNotice;
+    private Button playbackModeButton;
+    private boolean onlineMode() {
+        return getSharedPreferences("playback_modes", MODE_PRIVATE).getBoolean("online", true);
+    }
+    private String modeNotice() {
+        return onlineMode()
+                ? "Online mode: stream without saving. Previously saved tracks still work offline."
+                : "Offline mode: save audio before playback. Only save audio you own or have permission to download.";
+    }
+    private void updatePlaybackMode() {
+        if (playbackModeButton != null) playbackModeButton.setText(onlineMode() ? "Online ▾" : "Offline ▾");
+        if (autoSaveNotice != null) autoSaveNotice.setText(modeNotice());
+        refreshOfflineIndicators();
+    }
+    private void choosePlaybackMode() {
+        new android.app.AlertDialog.Builder(this).setTitle("Playback mode")
+                .setSingleChoiceItems(new String[]{"Online — stream, no download", "Offline — save before playing"},
+                        onlineMode() ? 0 : 1, (dialog, which) -> {
+                    getSharedPreferences("playback_modes", MODE_PRIVATE).edit()
+                            .putBoolean("online", which == 0).apply();
+                    updatePlaybackMode();
+                    dialog.dismiss();
+                    toast(which == 0 ? "Online mode: no automatic download" : "Offline mode: auto-save enabled");
+                }).setNegativeButton("Cancel", null).show();
+    }
     private TextView saveBannerText;
     private LinearLayout saveBanner;
     private android.widget.ProgressBar saveProgress;
@@ -176,7 +201,10 @@ public final class MainActivity extends Activity {
         TextView heading = label("Free Youtube", 22, Color.WHITE, true);
         heading.setSingleLine(true);
         brandRow.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
-        brandRow.addView(label("by Lafrich", 10, MUTED, false));
+        playbackModeButton = button(onlineMode() ? "Online ▾" : "Offline ▾", PAPER);
+        playbackModeButton.setTextSize(12);
+        playbackModeButton.setOnClickListener(v -> choosePlaybackMode());
+        brandRow.addView(playbackModeButton, new LinearLayout.LayoutParams(dp(96), dp(38)));
         root.addView(brandRow, new LinearLayout.LayoutParams(-1, dp(48)));
 
         LinearLayout tabRow = new LinearLayout(this);
@@ -448,7 +476,7 @@ public final class MainActivity extends Activity {
         offlineStatus = label("", 12, MUTED, false);
         offlineStatus.setPadding(dp(4), dp(8), dp(4), dp(8));
         outer.addView(offlineStatus);
-        autoSaveNotice = label("Auto-save is on. Only play online audio you own or have permission to download. Keep the app open until saving finishes.", 12, MUTED, false);
+        autoSaveNotice = label(modeNotice(), 12, MUTED, false);
         autoSaveNotice.setPadding(dp(4), 0, dp(4), dp(10));
         outer.addView(autoSaveNotice);
         TextView subtitle = label("PLAYLISTS  •  SAVED ON THIS DEVICE", 11, MUTED, true);
@@ -517,7 +545,7 @@ public final class MainActivity extends Activity {
             String url = tracks.optString(i);
             if ((isYouTubeVideo(url) || OfflineAudio.find(this, url) != null) && (OfflineAudio.connected(this) || OfflineAudio.find(this, url) != null)) urls.add(url);
         }
-        if (urls.isEmpty()) { toast("No playable tracks. Connect once to save this playlist."); return; }
+        if (urls.isEmpty()) { toast("No playable tracks. Connect to the internet or use saved offline tracks."); return; }
         pauseWebAudio(activeBrowser());
         Intent intent = new Intent(this, PlaybackService.class);
         intent.setAction(append ? PlaybackService.ACTION_QUEUE_LIST : PlaybackService.ACTION_PLAY_LIST);
@@ -941,7 +969,7 @@ public final class MainActivity extends Activity {
         String ongoing = !OfflineAudio.batch.isEmpty() ? OfflineAudio.batch : OfflineAudio.saving;
         String message = !ongoing.isEmpty() ? (saved ? "✓ Offline  •  " + ongoing : ongoing)
                 : !OfflineAudio.lastError.isEmpty() ? OfflineAudio.lastError
-                : saved ? "✓ Available offline" : item != null ? "Not saved offline" : "Auto-save on";
+                : saved ? "✓ Available offline" : item != null ? "Online • streaming" : onlineMode() ? "Online mode" : "Offline auto-save on";
         int color = ongoing.isEmpty() && !OfflineAudio.lastError.isEmpty() ? 0xffffb86c : saved ? RED : MUTED;
         if (nowOffline != null) { nowOffline.setText(message); nowOffline.setTextColor(color); }
         if (miniOffline != null) { miniOffline.setText(message); miniOffline.setTextColor(color); }
@@ -1051,7 +1079,7 @@ public final class MainActivity extends Activity {
             track.setMaxLines(2);
             trackRow.addView(track, new LinearLayout.LayoutParams(0, -2, 1));
             boolean saved = OfflineAudio.find(this, controller.getMediaItemAt(i).mediaId) != null;
-            TextView mark = label(saved ? "✓ Offline" : "Not saved", 11, saved ? RED : MUTED, true);
+            TextView mark = label(saved ? "✓ Offline" : "Online", 11, saved ? RED : MUTED, true);
             mark.setPadding(dp(8),0,0,0);
             trackRow.addView(mark);
             trackRow.setOnClickListener(v -> {
@@ -1411,7 +1439,7 @@ public final class MainActivity extends Activity {
         intent.putExtra(PlaybackService.EXTRA_URL, url);
         startService(intent);
         switchTo(PLAYER_TAB);
-        toast("Saving album tracks offline in order…");
+        toast(onlineMode() ? "Adding album to online queue…" : "Saving album tracks offline in order…");
     }
 
     private android.content.SharedPreferences playlistPrefs() {
@@ -1553,7 +1581,7 @@ public final class MainActivity extends Activity {
         intent.putExtra(PlaybackService.EXTRA_URL, normalizeForExtractor(source));
         startService(intent);
         if (!enqueue) switchTo(PLAYER_TAB);
-        toast(enqueue ? "Adding to queue…" : "Preparing offline audio…");
+        toast(onlineMode() ? (enqueue ? "Adding to online queue…" : "Opening stream…") : (enqueue ? "Saving to offline queue…" : "Preparing offline audio…"));
     }
 
     private void pauseWebAudio(WebView web) {
