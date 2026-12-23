@@ -899,7 +899,10 @@ public final class MainActivity extends Activity {
     }
 
     private boolean isPlayingNow() {
-        return controller != null && controller.getPlayWhenReady() && controller.getPlaybackState() != Player.STATE_ENDED;
+        return controller != null && controller.getPlayerError() == null
+                && controller.getPlayWhenReady()
+                && controller.getPlaybackState() != Player.STATE_IDLE
+                && controller.getPlaybackState() != Player.STATE_ENDED;
     }
 
     private void updateLibraryStatus() {
