@@ -132,28 +132,48 @@ public final class PlaybackService extends MediaSessionService {
                 modes.edit().putInt("repeat", mode).apply();
             }
             @Override public void onPlayerError(androidx.media3.common.PlaybackException error) {
-                Log.e("YouTubeScreenOff", "Player error", error);
                 MediaItem item = player.getCurrentMediaItem();
                 boolean online = item != null && item.localConfiguration != null
                         && "ytstream".equals(item.localConfiguration.uri.getScheme());
-                String key = item == null ? "" : player.getCurrentMediaItemIndex() + ":" + item.mediaId;
+                int itemIndex = player.getCurrentMediaItemIndex();
+                String key = item == null ? "" : itemIndex + ":" + item.mediaId;
                 String code = error.getErrorCodeName();
+                int httpStatus = httpResponseStatus(error);
+                boolean httpFailure = httpStatus > 0 ||
+                        error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS;
+                // A previously resolved URL may expire or become unavailable. Refresh it
+                // once, without trying to bypass access restrictions or rate limits.
                 boolean recoverable = code.contains("NETWORK_CONNECTION")
-                        || code.contains("IO_UNSPECIFIED") || code.contains("TIMEOUT");
-                if (online && recoverable && !key.equals(retriedStream)) {
-                    retriedStream = key;
+                        || code.contains("IO_UNSPECIFIED") || code.contains("TIMEOUT")
+                        || (httpFailure && retryableHttpStatus(httpStatus));
+                String detail = httpStatus > 0 ? "HTTP " + httpStatus : code;
+                Log.w("YouTubeScreenOff", "Player error: " + detail);
+                // Never reuse a stream URL that has already failed, even after the
+                // automatic retry budget is exhausted and the user taps Play again.
+                if (online && (recoverable || httpFailure)) {
                     synchronized (streams) { streams.remove(item.mediaId); }
-                    OfflineAudio.lastError = "";
+                }
+                if (online && recoverable && player.getPlayWhenReady()
+                        && !key.equals(retriedStream)) {
+                    retriedStream = key;
+                    OfflineAudio.lastError = "Retrying stream: " + detail;
                     int requestId = generation.get();
                     main.postDelayed(() -> {
                         if (player == null || generation.get() != requestId
-                                || player.getCurrentMediaItem() != item) return;
+                                || player.getCurrentMediaItemIndex() != itemIndex
+                                || player.getCurrentMediaItem() != item
+                                || player.getPlayerError() != error
+                                || !player.getPlayWhenReady()) return;
+                        OfflineAudio.lastError = "";
+                        // prepare preserves the current item and seek position. Do
+                        // not call play(), since the user may have paused meanwhile.
                         player.prepare();
-                        player.play();
-                    }, 700L);
+                    }, httpStatus >= 500 ? 1500L : 700L);
                     return;
                 }
-                OfflineAudio.lastError = "Playback failed: " + code;
+                OfflineAudio.lastError = "Playback failed: " + detail
+                        + (httpStatus == 429 ? " (try again later)" : "");
+                player.setPlayWhenReady(false);
             }
             @Override public void onIsPlayingChanged(boolean playing) {
                 if (playing) {
@@ -336,6 +356,24 @@ public final class PlaybackService extends MediaSessionService {
             });
             return false;
         }
+    }
+
+    private static int httpResponseStatus(Throwable error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
+                return ((androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) cause).responseCode;
+            }
+            if (cause.getCause() == cause) break;
+        }
+        return 0;
+    }
+
+    private static boolean retryableHttpStatus(int status) {
+        // 403/404/410 can also mean the cached signed URL has expired. One
+        // refresh is allowed; persistent denial must be reported to the user.
+        // 401/429 (authentication/rate limiting) are deliberately not retried.
+        return status == 403 || status == 404 || status == 408 || status == 410
+                || status == 500 || status == 502 || status == 503 || status == 504;
     }
 
     private static String shortError(Exception error) {
